@@ -30,6 +30,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install NPM Dependencies
         run: npm ci || npm install
 
@@ -45,13 +48,16 @@ jobs:
       - name: Accept Android Licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Build Android APK (Gradle)
+      - name: Build Android APK with Detailed Logs
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8"
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --stacktrace --info
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: parkn24-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -59,7 +65,7 @@ jobs:
 
       - name: Create GitHub Release with Direct APK Link
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/update174'
+        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/update174')
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: "Park'n 24 Official App Update"
