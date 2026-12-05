@@ -1,0 +1,304 @@
+﻿=== src\store.ts ===
+1850: 
+1851: // ===================== Realtime Ø§Ù„ÙØ§Ø¦Ù‚ (Delta In-Memory Ø¨Ø¯ÙˆÙ† Ø·Ù„Ø¨Ø§Øª HTTP Ø¥Ø¶Ø§ÙÙŠØ©) =====================
+1852: let realtimeStarted = false;
+1853: let pollingInterval: ReturnType<typeof setInterval> | null = null;
+1854: let isOperationInProgress = false;
+1855: let pauseTimeout: ReturnType<typeof setTimeout> | null = null;
+1856: 
+1857: export function pausePolling(duration = 5000) {
+1858:   if (duration <= 0) {
+1859:     isOperationInProgress = false;
+1860:     if (pauseTimeout) clearTimeout(pauseTimeout);
+1861:     return;
+1862:   }
+1863:   isOperationInProgress = true;
+1864:   if (pauseTimeout) clearTimeout(pauseTimeout);
+1865:   pauseTimeout = setTimeout(() => { isOperationInProgress = false; }, duration);
+1866: }
+1867: 
+1868: const isRelevantSessionForCurrentState = (s: ParkingSession, state: AppState): boolean => {
+1869:   if (state.view === 'admin') return true;
+1870:   if (state.view === 'garage') return Boolean(state.currentGarageId && s.garageId === state.currentGarageId);
+1871:   if (state.view === 'user' && state.currentUser) {
+1872:     const uPhone = normalizePhone(state.currentUser.phone);
+1873:     const uPlate = normalizePlate(state.currentUser.carPlate);
+1874:     const sPhone = normalizePhone(s.customerPhone || '');
+1875:     const sPlate = normalizePlate(s.carPlate);
+1876:     return Boolean((uPhone && sPhone === uPhone) || (uPlate && sPlate === uPlate));
+1877:   }
+1878:   return false;
+1879: };
+1880: 
+1881: export function setupRealtime() {
+1882:   if (realtimeStarted) return;
+1883:   realtimeStarted = true;
+1884: 
+1885:   // 1. Ø§Ø´ØªØ±Ø§Ùƒ Realtime Delta Ù…Ø¨Ø§Ø´Ø± ÙŠØ­Ø¯Ø« Ø§Ù„Ø°Ø§ÙƒØ±Ø© ÙÙŠ 0ms Ø¨Ø¯ÙˆÙ† Ø§Ø³ØªØ¯Ø¹Ø§Ø¡ fetchAll()
+1886:   if (isSupabaseConfigured()) {
+1887:     try {
+1888:       const realtimeChannel = supabase.channel('parq_realtime_delta_v2');
+1889: 
+1890:       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'sessions' }, (payload: any) => {
+1891:         const st = useStore.getState();
+1892:         if (payload.eventType === 'DELETE' && payload.old?.id) {
+1893:           const next = st.sessions.filter((s) => s.id !== payload.old.id);
+1894:           if (next.length !== st.sessions.length) {
+1895:             useStore.setState({ sessions: next });
+1896:             if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', next.slice(0, 15));
+1897:           }
+1898:           return;
+1899:         }
+1900:         if (payload.new) {
+1901:           const mapped = mapSession(payload.new);
+1902:           if (!isRelevantSessionForCurrentState(mapped, st)) return;
+1903:           const exists = st.sessions.some((s) => s.id === mapped.id);
+1904:           const merged = exists
+1905:             ? st.sessions.map((s) => (s.id === mapped.id ? mapped : s))
+1906:             : [mapped, ...st.sessions];
+1907:           const deduped = dedupeActiveSessions(merged);
+1908:           if (haveSessionsChanged(st.sessions, deduped)) {
+1909:             useStore.setState({ sessions: deduped });
+1910:             if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', deduped.slice(0, 15));
+1911:           }
+1912:         }
+1913:       });
+1914: 
+1915:       // ðŸ”• Ø§Ø´ØªØ±Ø§Ùƒ Ø§Ù„Ø¹Ø±Ø¨ÙŠØ§Øª Ø§Ù„Ù‚Ø§Ø¯Ù…Ø© (Ù…Ø·ÙÙŠ Ø¨Ù€ FEATURE_FLAGS.incomingCars)
+1916:       if (FEATURE_FLAGS.incomingCars) {
+1917:         realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'incoming_cars' }, (payload: any) => {
+1918:           const st = useStore.getState();
+1919:           if (payload.eventType === 'DELETE' && payload.old?.id) {
+1920:             const next = st.incomingCars.filter((c) => c.id !== payload.old.id);
+1921:             if (next.length !== st.incomingCars.length) {
+1922:               useStore.setState({ incomingCars: next });
+1923:               if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+1924:             }
+1925:             return;
+1926:           }
+1927:           if (payload.new) {
+1928:             if (payload.new.status && payload.new.status !== 'coming') {
+1929:               const next = st.incomingCars.filter((c) => c.id !== payload.new.id);
+1930:               useStore.setState({ incomingCars: next });
+1931:               return;
+1932:             }
+1933:             const mapped = mapIncoming(payload.new);
+1934:             if (st.view === 'garage' && st.currentGarageId && mapped.garageId !== st.currentGarageId) return;
+1935:             if (st.view === 'user' && st.currentUser) {
+1936:               const uPhone = normalizePhone(st.currentUser.phone);
+1937:               const uPlate = normalizePlate(st.currentUser.carPlate);
+1938:               if (
+1939:                 normalizePhone(mapped.customerPhone) !== uPhone &&
+1940:                 normalizePlate(mapped.carPlate) !== uPlate
+1941:               ) {
+1942:                 return;
+1943:               }
+1944:             }
+1945:             const exists = st.incomingCars.some((c) => c.id === mapped.id);
+1946:             const next = exists
+1947:               ? st.incomingCars.map((c) => (c.id === mapped.id ? mapped : c))
+1948:               : [mapped, ...st.incomingCars].slice(0, 30);
+1949:             useStore.setState({ incomingCars: next });
+1950:             if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+1951:           }
+1952:         });
+1953:       }
+1954: 
+1955:       realtimeChannel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'garages' }, (payload: any) => {
+1956:         if (!payload.new) return;
+1957:         const st = useStore.getState();
+1958:         const mapped = mapGarage(payload.new);
+1959:         const next = st.garages.map((g) => (g.id === mapped.id ? mapped : g));
+1960:         safeSetStorage('cached_garages_v2', next);
+1961:         useStore.setState({ garages: next });
+1962:       });
+1963: 
+1964:       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'wallet_topups' }, (payload: any) => {
+1965:         if (!payload.new) return;
+1966:         const st = useStore.getState();
+1967:         const mapped = mapTopUp(payload.new);
+1968:         if (st.view === 'user' && st.currentUser) {
+1969:           if (normalizePhone(mapped.userPhone) !== normalizePhone(st.currentUser.phone)) return;
+1970:         }
+1971:         const exists = st.walletTopUps.some((w) => w.id === mapped.id);
+1972:         const next = exists
+1973:           ? st.walletTopUps.map((w) => (w.id === mapped.id ? mapped : w))
+1974:           : [mapped, ...st.walletTopUps].slice(0, 50);
+1975:         useStore.setState({ walletTopUps: next });
+1976:       });
+1977: 
+1978:       realtimeChannel.subscribe();
+1979:     } catch {}
+1980:   }
+1981: 
+1982:   // 2. ØªØ­Ø¯ÙŠØ« Ø§Ø­ØªÙŠØ§Ø·ÙŠ Ù‡Ø§Ø¯Ø¦ ÙƒÙ„ 30 Ø«Ø§Ù†ÙŠØ© Ø¹Ù†Ø¯Ù…Ø§ ØªÙƒÙˆÙ† Ø§Ù„Ø´Ø§Ø´Ø© Ù…Ø±Ø¦ÙŠØ© (Ù…Ø·ÙÙŠ Ù„Ùˆ Ù…ÙÙŠØ´ Ù…ÙŠØ²Ø© Ù…Ø­ØªØ§Ø¬Ø§Ù‡)
+1983:   const startPolling = () => {
+1984:     if (pollingInterval) clearInterval(pollingInterval);
+1985:     pollingInterval = setInterval(() => {
+1986:       if (!isOperationInProgress && document.visibilityState === 'visible') {
+1987:         useStore.getState().fetchAll();
+1988:       }
+1989:     }, 30000);
+1990:   };
+1991: 
+1992:   // ðŸ”• Ø§Ù„Ù€ polling Ø¨ÙŠØ´ØªØºÙ„ Ø¨Ø³ Ù„Ùˆ Ø£ÙŠ Ù…ÙŠØ²Ø© Ø¨ØªØ¹ØªÙ…Ø¯ Ø¹Ù„ÙŠÙ‡ Ù…ÙØ¹Ù‘Ù„Ø©
+1993:   const POLLING_ENABLED = FEATURE_FLAGS.incomingCars || FEATURE_FLAGS.valet || FEATURE_FLAGS.garageDashboard;
+1994:   if (POLLING_ENABLED) startPolling();
+1995: 
+1996:   document.addEventListener('visibilitychange', () => {
+1997:     if (document.visibilityState === 'visible') {
+1998:       useStore.getState().fetchAll();
+1999:     }
+2000:   });
+2001: }
+=== src\components\SecurityShield.tsx ===
+115:     if (sirenIntervalRef.current) {
+116:       clearInterval(sirenIntervalRef.current);
+117:       sirenIntervalRef.current = null;
+118:     }
+119:     stopAudio();
+120:   };
+121: 
+122:   useEffect(() => {
+123:     const channel = supabase
+124:       .channel(`shield-broadcast-${Date.now()}`)
+125:       .on(
+126:         'postgres_changes',
+127:         { event: 'UPDATE', schema: 'public', table: 'sessions' },
+128:         (payload) => {
+129:           const row = payload.new as any;
+130:           if (!row) return;
+131: 
+132:           const state = useStore.getState();
+133:           const myPlate = state.currentUser?.carPlate?.replace(/\s/g, '');
+134:           const rowPlate = row.car_plate?.replace(/\s/g, '');
+135:           const myPhone = state.currentUser?.phone?.replace(/\D/g, '').slice(-8);
+136:           const rowPhone = String(row.customer_phone || '').replace(/\D/g, '').slice(-8);
+137: 
+138:           const matchCustomer =
+139:             view === 'user' &&
+140:             ((myPlate && rowPlate && myPlate === rowPlate) ||
+141:              (myPhone && rowPhone && myPhone === rowPhone) ||
+142:              (sessionId && row.id === sessionId));
+143: 
+144:           const matchGarage =
+145:             view === 'garage' &&
+146:             state.currentGarageId &&
+147:             row.garage_id === state.currentGarageId;
+148: 
+149:           const isTarget = matchCustomer || matchGarage || view === 'admin';
+150: 
+151:           if (row.is_breached === true && row.status === 'active' && isTarget) {
+152:             triggerAlarm(row.car_plate, row.breach_reason, row.id);
+153:           } else if (row.is_breached === false && isTarget) {
+154:             setIsBreached(false);
+155:             setBreachAlert(null);
+156:             setIsMuted(false);
+157:             isMutedRef.current = false;
+158:             stopAlarmLocally();
+159: 
+160:             if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+161:               navigator.serviceWorker.controller.postMessage({ type: 'STOP_THEFT_ALARM' });
+162:             }
+163:           }
+164:         }
+165:       )
+166:       .subscribe();
+167: 
+168:     return () => {
+169:       supabase.removeChannel(channel);
+170:       stopAlarmLocally();
+171:     };
+172:   }, [view, sessionId]);
+173: 
+174:   useEffect(() => {
+175:     const params = new URLSearchParams(window.location.search);
+=== src\components\ShieldOverlay.tsx ===
+445:           const saved = loadShieldState();
+446:           const effLat = saved?.sessionId === sessionId && saved.parkingLat ? saved.parkingLat : anchorCoords.lat;
+447:           const effLng = saved?.sessionId === sessionId && saved.parkingLng ? saved.parkingLng : anchorCoords.lng;
+448:           await Promise.all([
+449:             supabase
+450:               .from('shield_sessions')
+451:               .update({
+452:                 push_endpoint: subJson.endpoint,
+453:                 push_p256dh: subJson.keys?.p256dh,
+454:                 push_auth: subJson.keys?.auth,
+455:               })
+456:               .eq('session_id', sessionId)
+457:               .is('ended_at', null),
+458:             registerShieldSession(sessionId, effLat, effLng, identifier, garageId),
+459:           ]);
+460:         }
+461:       } catch (e) {
+462:         console.warn('Failed to refresh subscription:', e);
+463:       }
+464:     };
+465:     const interval = setInterval(refreshSubscription, 10 * 60 * 1000);
+466:     return () => clearInterval(interval);
+467:   }, [phase, sessionId, userPhone, userId, garageId, anchorCoords.lat, anchorCoords.lng]);
+468:   // â”€â”€â”€ Realtime listener â”€â”€â”€
+469:   useEffect(() => {
+470:     if (phase !== 'active') return;
+471:     const channel = supabase
+472:       .channel(`shield-${sessionId}`)
+473:       .on(
+474:         'postgres_changes',
+475:         { event: 'UPDATE', schema: 'public', table: 'shield_sessions', filter: `session_id=eq.${sessionId}` },
+476:         (payload: any) => {
+477:           const u = payload.new;
+478:           if (u.theft_alerted && phaseRef.current !== 'breach') {
+479:             setBreachDistance(300);
+480:             setPhase('breach');
+481:             triggerLocalAlarm(300);
+482:           }
+483:         }
+484:       )
+485:       .subscribe();
+486:     return () => {
+487:       supabase.removeChannel(channel);
+488:     };
+489:   }, [phase, sessionId, triggerLocalAlarm]);
+490:   // â”€â”€â”€ Service Worker Messages â”€â”€â”€
+491:   useEffect(() => {
+492:     if (!('serviceWorker' in navigator)) return;
+493:     const handleSWMessage = (event: MessageEvent) => {
+494:       const data = event.data;
+495:       if (!data || typeof data !== 'object') return;
+=== src\components\GarageListScreen.tsx ===
+430:     return () => {
+431:       document.removeEventListener('visibilitychange', handleVisibilityChange);
+432:       stopGpsWatch();
+433:     };
+434:   }, [getUserLocation, stopGpsWatch]);
+435:   // ðŸ”„ Ø¥Ø´Ø¹Ø§Ø± ÙÙˆØ±ÙŠ Ù„Ù„Ø¹Ù…ÙŠÙ„ Ø¹Ù†Ø¯ Ø§Ø¹ØªÙ…Ø§Ø¯ Ø´Ø­Ù† Ù…Ø­ÙØ¸ØªÙ‡ (Ø¨Ø¯ÙˆÙ† Ø§Ø³ØªØ¯Ø¹Ø§Ø¡ fetchAll Ù„Ø£Ù† Ø§Ù„Ù€ Store ÙŠØ­Ø¯Ø« Ø§Ù„Ø±ØµÙŠØ¯ Ù„Ø­Ø¸ÙŠØ§Ù‹ ÙÙŠ Ø§Ù„Ø°Ø§ÙƒØ±Ø©)
+436:   useEffect(() => {
+437:     if (!cleanUserPhone) return;
+438:     const channelName = `garage-list-topup-${cleanUserPhone}`;
+439:     const channel = supabase.channel(channelName)
+440:       .on(
+441:         'postgres_changes',
+442:         { event: 'UPDATE', schema: 'public', table: 'wallet_topups' },
+443:         (payload) => {
+444:           const row = payload.new as any;
+445:           if (!row) return;
+446:           const rowPhone = normalizePhone(row.user_phone || row.userPhone || '');
+447:           if (rowPhone === cleanUserPhone && row.status === 'approved') {
+448:             if (!toastedTopupIdsRef.current.has(row.id)) {
+449:               toastedTopupIdsRef.current.add(row.id);
+450:               toast.success(`ðŸŽ ØªÙ… Ø§Ø¹ØªÙ…Ø§Ø¯ Ø´Ø­Ù† Ø±ØµÙŠØ¯ Ø¨Ù…Ø¨Ù„Øº ${row.amount} Ø¬.Ù… Ø¨Ù†Ø¬Ø§Ø­!`, { icon: 'ðŸ’³' });
+451:             }
+452:           }
+453:         }
+454:       )
+455:       .subscribe();
+456:     return () => {
+457:       supabase.removeChannel(channel);
+458:     };
+459:   }, [cleanUserPhone]);
+460:   // Ø­Ø³Ø§Ø¨ Ø§Ù„Ù…Ø³Ø§ÙØ§Øª Ù„Ø¬Ù…ÙŠØ¹ Ø§Ù„Ø¬Ø±Ø§Ø¬Ø§Øª Ù…Ø±ØªØ¨Ø© Ø¨Ø§Ù„Ø£Ù‚Ø±Ø¨ Ø¯Ø§Ø¦Ù…Ø§Ù‹
+461:   const garagesWithDistance: GarageWithDistance[] = useMemo(() => {
+462:     return garages
+463:       .filter((g) => g.isActive !== false)
+464:       .map((garage) => {
+465:         const distance = calculateDistance(userLocation.lat, userLocation.lng, garage.lat, garage.lng);

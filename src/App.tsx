@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Toaster, toast } from 'react-hot-toast';
 import { useStore, setupRealtime, normalizePlate, normalizePhone, getServerNow } from './store';
 import { cn } from './utils/cn';
+
 // Lazy loading screens
 import AuthGate from './components/AuthGate';
 import SplashScreen from './components/SplashScreen';
@@ -106,7 +107,6 @@ const SessionWatcher = memo(function SessionWatcher({ dataLoaded }: { dataLoaded
       noSessionCountRef.current = 0;
       lastActiveTimeRef.current = getServerNow();
       sessionEndToastShown.current = false;
-
       if (sessionTransitionTimer.current) {
         clearTimeout(sessionTransitionTimer.current);
         sessionTransitionTimer.current = null;
@@ -120,8 +120,6 @@ const SessionWatcher = memo(function SessionWatcher({ dataLoaded }: { dataLoaded
       const isNewSessionActivation = myActiveSession.id !== prevActiveSessionRef.current;
       prevActiveSessionRef.current = myActiveSession.id;
 
-      // إذا كان العميل في شاشة الانتظار أو التوجيه أو السبلاش وبدأت الجلسة، ينتقل تلقائياً لشاشة الجلسة
-      // أما إذا كان العميل قد اختار بنفسه الوقوف على الرئيسية (list) أو الجلسة (session) فيبقى على شاشته المحفوظة
       const savedLastScreen = safeLocalStorage.getItem('lastUserScreen') || safeLocalStorage.getItem('appScreen');
       if (
         screen === 'waiting' ||
@@ -150,11 +148,12 @@ const SessionWatcher = memo(function SessionWatcher({ dataLoaded }: { dataLoaded
       return;
     }
 
-    // انتهاء الجلسة والرجوع لشاشة القائمة (أو في حال فتح التطبيق على شاشة جلسة لم تعد نشطة)
+    // انتهاء الجلسة والرجوع لشاشة القائمة
     if (prevActiveSessionRef.current || screen === 'session' || screen === 'waiting') {
       noSessionCountRef.current += 1;
       const timeSinceLastActive = lastActiveTimeRef.current > 0 ? getServerNow() - lastActiveTimeRef.current : 9000;
       if (prevActiveSessionRef.current && (noSessionCountRef.current < 3 || timeSinceLastActive < 8000)) return;
+
       if (sessionTransitionTimer.current) return;
 
       sessionTransitionTimer.current = setTimeout(() => {
@@ -213,7 +212,7 @@ const SessionWatcher = memo(function SessionWatcher({ dataLoaded }: { dataLoaded
     };
   }, []);
 
-  return null; // مكوّن منطقي فقط لا يرسم أي واجهة
+  return null;
 });
 
 const ParkLanding = memo(function ParkLanding({ onEnter }: { onEnter: () => void }) {
@@ -245,6 +244,7 @@ const ParkLanding = memo(function ParkLanding({ onEnter }: { onEnter: () => void
             <img src="/hero-car.webp?v=999" alt="Park'n 24 Car" loading="eager" className="w-full h-full object-cover object-center" />
             <div className="absolute inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/40 to-slate-950/95" />
           </div>
+
           <motion.nav initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="w-full flex items-center justify-between px-6 py-6 z-20 relative" dir="ltr">
             <div className="flex flex-col leading-tight">
               <span className="font-black text-white text-base">بركن <span className="text-[#8cc63f]">24</span></span>
@@ -252,6 +252,7 @@ const ParkLanding = memo(function ParkLanding({ onEnter }: { onEnter: () => void
             </div>
             <button onClick={handleEnter} className="px-4 py-1.5 rounded-full bg-slate-900/60 backdrop-blur-md text-white font-bold text-xs border border-white/20">تخطي ✕</button>
           </motion.nav>
+
           <div className="px-6 pb-10 z-20 relative flex flex-col justify-end max-w-lg mx-auto w-full" dir="rtl">
             <h1 className="text-4xl sm:text-5xl font-black text-white leading-tight">
               انسى لفة كل يوم..<br /><span className="text-blue-400">ركنتك مضمونة</span><br /><span className="text-[#8cc63f]">قبل ما توصل!</span>
@@ -287,7 +288,7 @@ export default function App() {
   const garages = useStore((s) => s.garages);
   const fetchAll = useStore((s) => s.fetchAll);
 
-  // فتح لحظي إذا كانت بيانات الجراجات موجودة في الكاش بالفعل
+  // كاش فوري: لو الجراجات موجودة مسبقاً نفتح الواجهة فوراً
   const [dataLoaded, setDataLoaded] = useState(() => garages.length > 0);
   const [initialSyncDone, setInitialSyncDone] = useState(false);
 
@@ -313,7 +314,7 @@ export default function App() {
     }
   }, []);
 
-  // حفظ آخر شاشة وقف عليها العميل + الجراج المختار تلقائياً في localStorage
+  // حفظ شاشة العميل والجراج المختار محلياً
   useEffect(() => {
     if (screen && VALID_SCREENS.includes(screen as any)) {
       safeLocalStorage.setItem('appScreen', screen);
@@ -329,6 +330,7 @@ export default function App() {
     }
   }, [selectedGarageId]);
 
+  // تهيئة التطبيق الذكية عند الفتح
   useEffect(() => {
     const init = async () => {
       const isUrlAdmin = window.location.pathname === '/admin' || window.location.hash === '#admin';
@@ -337,14 +339,11 @@ export default function App() {
       const savedLastUserScreen = safeLocalStorage.getItem('lastUserScreen');
       const savedAppScreen = safeLocalStorage.getItem('appScreen');
 
-      // استرجاع الجراج المختار فوراً قبل رسم شاشة التوجيه أو الجلسة
       if (savedGarageId) {
         setSelectedGarageId(savedGarageId);
       }
-
       setView(savedView as any);
 
-      // استرجاع آخر شاشة وقف عليها العميل (سواء رئيسية أو توجيه أو جلسة) بدون المرور الإجباري بالرئيسية
       const preferredScreen =
         savedLastUserScreen && PERSISTENT_USER_SCREENS.includes(savedLastUserScreen as any)
           ? savedLastUserScreen
@@ -356,6 +355,12 @@ export default function App() {
         setScreen(preferredScreen as any);
       }
 
+      // تشغيل الـ Realtime أولاً ليكون جاهزاً لاستقبال أي تحديث لحظي
+      if (!isRealtimeInitialized) {
+        setupRealtime();
+        isRealtimeInitialized = true;
+      }
+
       try {
         await fetchAll();
       } catch (err) {
@@ -364,23 +369,19 @@ export default function App() {
         setDataLoaded(true);
         setInitialSyncDone(true);
       }
-
-      if (!isRealtimeInitialized) {
-        setupRealtime();
-        isRealtimeInitialized = true;
-      }
     };
+
     init();
   }, [setView, setScreen, setSelectedGarageId, fetchAll]);
 
-  // مزامنة ذكية خفيفة عند عودة العميل للتطبيق بعد قفل الشاشة لفترة (> 25 ثانية) لتوفير طلبات السيرفر
+  // ⚡ مزامنة ذكية وهادئة جداً: لا نطلب السيرفر إلا لو كان التطبيق مغلقاً في الخلفية لأكثر من 60 ثانية
   useEffect(() => {
     let lastHiddenAt = 0;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAt = Date.now();
       } else if (document.visibilityState === 'visible') {
-        if (lastHiddenAt > 0 && Date.now() - lastHiddenAt > 25000) {
+        if (lastHiddenAt > 0 && Date.now() - lastHiddenAt > 60000) {
           fetchAll().catch(() => {});
         }
       }
@@ -397,7 +398,7 @@ export default function App() {
       }
       return currentUser ? 'list' : 'splash';
     }
-    // إذا كان المستخدم مسجلاً بالفعل وكانت الشاشة splash، نفتح مباشرة على آخر شاشة وقف عليها العميل
+
     if (currentUser && screen === 'splash') {
       const savedLast = safeLocalStorage.getItem('lastUserScreen');
       if (savedLast && PERSISTENT_USER_SCREENS.includes(savedLast as any)) {
@@ -414,7 +415,6 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      {/* مراقب الجلسات يعمل في الخلفية بعد اكتمال المزامنة الأولى دون تعطيل الواجهة */}
       <SessionWatcher dataLoaded={initialSyncDone} />
       {showLanding && (
         <ParkLanding onEnter={() => {
@@ -439,6 +439,7 @@ export default function App() {
                       setCurrentGarageId(null);
                     }
                     setView(tab.id);
+                    // الخنق الزمني في store.ts سيتولى منع أي طلبات مكررة إن كان هناك طلب جاري
                     fetchAll().catch(() => {});
                   }}
                   className={cn(
@@ -455,6 +456,7 @@ export default function App() {
               ))}
             </div>
           )}
+
           <main className="flex-1 overflow-hidden bg-white">
             {view === 'admin' && adminAccess ? (
               <Suspense fallback={<Loader text="جاري فتح لوحة المشرف..." />}>
@@ -496,6 +498,7 @@ export default function App() {
               </AnimatePresence>
             )}
           </main>
+
           <Toaster position="top-center" />
           <InstallPWA />
         </div>

@@ -3,7 +3,6 @@ import { create } from 'zustand';
 import { supabase } from './lib/supabase';
 
 // ===================== 🎛️ مفاتيح تشغيل/إيقاف الميزات (تخفيف الطلبات) =====================
-// false = إيقاف الـ polling/Realtime للميزة دي (الكود محفوظ، والرجوع بتغيير القيمة لـ true)
 export const FEATURE_FLAGS = {
   incomingCars: false,   // العربيات القادمة (polling + Realtime)
   valet: false,          // السايس
@@ -49,6 +48,7 @@ export interface Garage {
   pendingPriceVotes?: number;
   voterPhones?: string;
 }
+
 export interface ParkingSession {
   id: string;
   garageId: string;
@@ -74,9 +74,9 @@ export interface ParkingSession {
   freeMinutesApplied?: number;
   isFirstFreeSession?: boolean;
   isFreeSession?: boolean;
-  // ═══ 🛡️ تكلفة الدرع للجلسة (0 = مجاني، 7 = مدفوع) ═══
   shieldCost?: number;
 }
+
 export interface Offer {
   id: string;
   garageId: string;
@@ -87,6 +87,7 @@ export interface Offer {
   counterPrice?: number;
   timestamp: number;
 }
+
 export interface WalletTopUp {
   id: string;
   userId: string;
@@ -100,6 +101,7 @@ export interface WalletTopUp {
   timestamp: number;
   bonusAmount?: number;
 }
+
 export interface IncomingCar {
   id: string;
   garageId: string;
@@ -111,6 +113,7 @@ export interface IncomingCar {
   estimatedArrival: number;
   status: 'coming';
 }
+
 export interface Message {
   id: string;
   userPhone: string;
@@ -124,6 +127,7 @@ export interface Message {
   timestamp: number;
   repliedAt?: number;
 }
+
 export type ViewType = 'user' | 'garage' | 'admin';
 export type ScreenType =
   | 'splash' | 'list' | 'offer' | 'waiting' | 'navigation'
@@ -142,20 +146,12 @@ export const calculateBonus = (amount: number): number => {
   return eligibleTier ? eligibleTier.bonus : 0;
 };
 
-// 🌟 رسوم الحجز لكل ركنة VIP
 export const BOOKING_FEE = 3;
-
-// ═══════════════════════════════════════════════════════════════
-// 🛡️ ثوابت درع الحماية
-// ═══════════════════════════════════════════════════════════════
-export const SHIELD_COST = 7;              // سعر الدرع (ج)
-export const SHIELD_FIRST_FREE = true;     // أول مرة مجاناً
-export const SHIELD_GEOFENCE_RADIUS = 250; // متر (نطاق الأمان حول الجراج)
-
-// 📍 مسافة الـ Geofencing (متر)
+export const SHIELD_COST = 7;
+export const SHIELD_FIRST_FREE = true;
+export const SHIELD_GEOFENCE_RADIUS = 250;
 export const GEOFENCE_RADIUS_METERS = 100;
 
-// 📐 حساب المسافة بين نقطتين (Haversine Formula)
 export const haversineDistance = (
   lat1: number, lon1: number,
   lat2: number, lon2: number
@@ -211,7 +207,7 @@ export const calculateSessionPriceWithFreeGift = (
   };
 };
 
-// ===================== 🛡️ الحماية الأمنية وسرعة المعالجة =====================
+// ===================== 🛡️ الحماية وسرعة المعالجة =====================
 const sanitizeInput = (input: string): string => {
   if (!input) return '';
   return input
@@ -258,7 +254,6 @@ const PERSISTENT_USER_SCREENS = new Set<ScreenType>([
   'list', 'waiting', 'navigation', 'session', 'lastSession', 'chat'
 ]);
 
-// ⚡ تحسين فائق السرعة لدالة getPlateFingerprint و normalizePhone مع كاش O(1) لمنع تجميد الموبايل والـ CPU
 const enToArMap: Record<string, string> = {
   'A': 'ا', 'B': 'ب', 'C': 'س', 'D': 'د', 'E': 'ي', 'F': 'ف',
   'G': 'ج', 'H': 'ه', 'I': 'ي', 'J': 'ج', 'K': 'ك', 'L': 'ل',
@@ -275,18 +270,12 @@ export const getPlateFingerprint = (plate?: any): string => {
   const raw = String(plate);
   const cached = plateFingerprintCache.get(raw);
   if (cached !== undefined) return cached;
-
   let str = raw.trim();
   if (!str) return '';
-
-  // إزالة المسافات الصفرية والتطويل والتشكيل
   str = str.replace(/[\u200B-\u200D\uFEFF\u00A0\u0640]/g, '');
   str = str.normalize('NFKD');
   str = str.replace(/[\u064B-\u065F\u0670\u0654\u0655\u0653]/g, '');
-
-  // تحويل الأرقام الشرقية والفارسية بمرور واحد O(N)
   str = str.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) & 0x0f));
-
   str = str.toUpperCase();
   str = str.replace(/[A-Z]/g, (ch) => enToArMap[ch] || '');
   str = str.replace(/[\u0622\u0623\u0625\u0671\u0672\u0673\u0675\u0627]/g, 'ا');
@@ -294,16 +283,13 @@ export const getPlateFingerprint = (plate?: any): string => {
   str = str.replace(/ة/g, 'ه');
   str = str.replace(/[ىی]/g, 'ي');
   str = str.replace(/[کگ]/g, 'ك');
-
   const letters = str.replace(/[^ا-ي]/g, '');
   const digits = str.replace(/[^0-9]/g, '');
-
   let result = '';
   if (!letters && !digits) result = '';
   else if (!letters) result = `_${digits}`;
   else if (!digits) result = `${letters}_`;
   else result = `${letters}_${digits}`;
-
   if (plateFingerprintCache.size > 2500) plateFingerprintCache.clear();
   plateFingerprintCache.set(raw, result);
   return result;
@@ -316,7 +302,6 @@ export const normalizePhone = (phone?: any): string => {
   const raw = String(phone);
   const cached = phoneNormalizeCache.get(raw);
   if (cached !== undefined) return cached;
-
   let str = raw.trim();
   str = str.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) & 0x0f));
   let clean = str.replace(/[^\d]/g, '');
@@ -347,10 +332,8 @@ const getMs = (value?: number | string) => {
 // ===================== ⏱️ مزامنة توقيت السيرفر =====================
 let serverTimeOffset = 0;
 let lastClockSyncTime = 0;
-
 export const syncServerClock = async () => {
   if (Date.now() - lastClockSyncTime < 15 * 60 * 1000 || !isSupabaseConfigured()) return;
-  
   try {
     const t0 = Date.now();
     const resp = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/garages?select=id&limit=1`, {
@@ -370,28 +353,22 @@ export const syncServerClock = async () => {
     }
   } catch {}
 };
-
 export const getServerNow = (): number => Date.now() + serverTimeOffset;
 syncServerClock();
 
 const dedupeActiveSessions = (list: ParkingSession[]): ParkingSession[] => {
   const active = list.filter((s) => s.status === 'active');
   const completed = list.filter((s) => s.status === 'completed');
-
   const bestByPlateSource = new Map<string, ParkingSession>();
-
   for (const session of active) {
     const plate = normalizePlate(session.carPlate);
     if (!plate) continue;
-
     const key = `${plate}::${session.garageId}::${session.source}`;
     const existing = bestByPlateSource.get(key);
-
     if (!existing) { 
       bestByPlateSource.set(key, session); 
       continue; 
     }
-
     if (session.synced && !existing.synced) {
       bestByPlateSource.set(key, session);
     } else if (!session.synced && existing.synced) {
@@ -404,7 +381,6 @@ const dedupeActiveSessions = (list: ParkingSession[]): ParkingSession[] => {
       }
     }
   }
-
   return [...Array.from(bestByPlateSource.values()), ...completed].sort((a, b) => {
     const aTime = a.status === 'active' ? getMs(a.startTime) : getMs(a.endTime);
     const bTime = b.status === 'active' ? getMs(b.startTime) : getMs(b.endTime);
@@ -415,7 +391,6 @@ const dedupeActiveSessions = (list: ParkingSession[]): ParkingSession[] => {
 const mapGarage = (r: any): Garage => {
   const isDirectory = r.garage_type === 'directory' || r.type === 'directory' || r.is_vip === false;
   const resolvedBasePrice = Number(r.base_price || (isDirectory ? 20 : 15));
-
   return {
     id: r.id, 
     name: r.name, 
@@ -455,7 +430,6 @@ const mapSession = (r: any): ParkingSession => {
   const rawEnd = r.end_time;
   const endTime = rawEnd ? (typeof rawEnd === 'string' ? rawEnd : new Date(getMs(rawEnd)).toISOString()) : undefined;
   const isFree = r.is_first_free_session === true || r.is_first_free_session === 'true' || r.is_first_free_session === 1;
-
   return {
     id: r.id,
     garageId: r.garage_id,
@@ -517,7 +491,6 @@ const mapMessage = (r: any): Message => ({
   repliedAt: r.replied_at ? new Date(r.replied_at).getTime() : undefined,
 });
 
-// ⚡ مقارنة هيكلية سريعة لمنع إعادة رسم الشاشات إذا لم تتغير البيانات
 const haveSessionsChanged = (prev: ParkingSession[], next: ParkingSession[]): boolean => {
   if (prev.length !== next.length) return true;
   for (let i = 0; i < prev.length; i++) {
@@ -563,7 +536,7 @@ const haveMessagesChanged = (prev: Message[], next: Message[]): boolean => {
   return false;
 };
 
-// 🔒 أقفال الحماية من الضغط المزدوج وتكرار العمليات (Idempotency Locks)
+// 🔒 أقفال العمليات المزدوجة
 const sessionStartLocks = new Set<string>();
 const sessionEndLocks = new Set<string>();
 const topUpApproveLocks = new Set<string>();
@@ -571,10 +544,14 @@ const incomingCarLocks = new Set<string>();
 let walletDeductLock = false;
 let topUpSubmitLock = false;
 
-// ⏱️ نظام الخنق لمنع تكرار الـ fetchAll
+// ⏱️ ثوابت كبح الطلبات لمنع استنزاف السيرفر
 let isFetchingAllInProgress = false;
 let lastFetchAllTime = 0;
-const FETCH_ALL_THROTTLE_MS = 3500;
+const FETCH_ALL_THROTTLE_MS = 8000; // رفع المدة إلى 8 ثوانٍ لمنع التكرار المتتالي
+let lastGaragesFetchTime = 0;
+const GARAGES_CACHE_TTL_MS = 120000; // كاش الجراجات دقيقتان طالما Realtime يحدّث أي تغيير
+let lastUserDbSyncTime = 0;
+const USER_SYNC_THROTTLE_MS = 45000; // عدم إعادة قراءة بيانات العميل إلا بعد 45 ثانية
 
 const resolveAddedBy = (explicitAddedBy?: string): string => {
   const valetName = localStorage.getItem('valetName') || '';
@@ -712,9 +689,7 @@ export const useStore = create<AppState>((set, get) => ({
         .select('wallet, name, phone, car_plate, has_used_free_session, bonus_balance, shield_activated, shield_phone, shield_code')
         .eq('phone', cleanPhone)
         .maybeSingle();
-
       const finalHasUsedFree = existingUser?.has_used_free_session === true;
-
       if (existingUser) {
         const updated = {
           name: existingUser.name || cleanName,
@@ -739,7 +714,7 @@ export const useStore = create<AppState>((set, get) => ({
             has_used_free_session: false,
             bonus_balance: 0,
           })
-          .select()
+          .select('wallet, name, phone, car_plate, has_used_free_session, bonus_balance, shield_activated, shield_phone, shield_code')
           .single();
         if (newUser) {
           const updated = {
@@ -854,7 +829,6 @@ export const useStore = create<AppState>((set, get) => ({
     if (cleanPhone.length !== 11) {
       return { success: false, error: 'رقم موبايل غير صحيح' };
     }
-
     if (isSupabaseConfigured() && user.carPlate) {
       try {
         const { data: existing } = await supabase
@@ -864,7 +838,6 @@ export const useStore = create<AppState>((set, get) => ({
           .eq('shield_activated', true)
           .limit(1)
           .maybeSingle();
-
         if (existing?.shield_code) {
           const updated = {
             ...user,
@@ -890,7 +863,6 @@ export const useStore = create<AppState>((set, get) => ({
         console.error('Shield plate lookup error:', err);
       }
     }
-
     const shieldCode = `SH-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     const updated = {
       ...user,
@@ -900,7 +872,6 @@ export const useStore = create<AppState>((set, get) => ({
     };
     set({ currentUser: updated });
     safeSetStorage('currentUser', updated);
-
     if (isSupabaseConfigured()) {
       try {
         await supabase
@@ -920,9 +891,7 @@ export const useStore = create<AppState>((set, get) => ({
   chargeShieldFee: async () => {
     const user = get().currentUser;
     if (!user) return { success: false, isFree: false, error: 'لم يتم تسجيل الدخول' };
-
     let alreadyUsed = user.shieldActivated === true;
-
     if (!alreadyUsed && isSupabaseConfigured() && user.carPlate) {
       try {
         const { data } = await supabase
@@ -936,15 +905,12 @@ export const useStore = create<AppState>((set, get) => ({
         console.error('Shield plate check error:', err);
       }
     }
-
     if (!alreadyUsed) {
       return { success: true, isFree: true };
     }
-
     if ((user.wallet || 0) < SHIELD_COST) {
       return { success: false, isFree: false, error: 'الرصيد غير كافي' };
     }
-
     const success = await get().deductWallet(SHIELD_COST);
     if (success) {
       return { success: true, isFree: false };
@@ -1007,6 +973,8 @@ export const useStore = create<AppState>((set, get) => ({
     safeRemoveStorage('cached_user_sessions_v2');
     safeRemoveStorage('cached_incoming_cars_v2');
   },
+
+  // ===================== ⚡ fetchAll المحسنة والخفيفة =====================
   fetchAll: async () => {
     if (!isSupabaseConfigured()) return;
     const now = Date.now();
@@ -1020,86 +988,92 @@ export const useStore = create<AppState>((set, get) => ({
       let currentGarages = get().garages;
       let garagesUpdated = false;
 
-      // 🏢 2. جلب الجراجات بذكاء وتجنب التحديث العشوائي
-      if (currentGarages.length === 0) {
-        const fullRes = await supabase
-          .from('garages')
-          .select('*')
-          .eq('is_active', true)
-          .limit(1000);
-        if (fullRes.data?.length) {
-          currentGarages = fullRes.data.map(mapGarage);
-          safeSetStorage('cached_garages_v2', currentGarages);
-          garagesUpdated = true;
-        }
-      } else {
-        const lightRes = await supabase
-          .from('garages')
-          .select('id, available_spots, base_price, pending_price_votes, daily_price, monthly_price, is_active, payment_mode, garage_type, type, is_vip')
-          .eq('is_active', true)
-          .limit(1000);
+      // 🏢 1. جلب الجراجات مع كاش دقيقتين (يتم تحديث أي جراج فوراً بالـ Realtime)
+      const shouldRefreshGarages = currentGarages.length === 0 || (now - lastGaragesFetchTime > GARAGES_CACHE_TTL_MS);
 
-        if (lightRes.data) {
-          const cachedIds = new Set(currentGarages.map((g) => g.id));
-          const newIds = lightRes.data.filter((r: any) => !cachedIds.has(r.id)).map((r: any) => r.id);
+      if (shouldRefreshGarages) {
+        lastGaragesFetchTime = now;
+        if (currentGarages.length === 0) {
+          const fullRes = await supabase
+            .from('garages')
+            .select('id, name, username, phone, owner_phone, location, lat, lng, capacity, available_spots, base_price, rating, valet_name_1, valet_password_1, valet_name_2, valet_password_2, valet_name_3, valet_password_3, commission_rate, valet1_active, valet2_active, valet3_active, is_active, payment_mode, area, garage_type, price_type, daily_price, monthly_price, pending_price_votes, voter_phones, type, is_vip')
+            .eq('is_active', true)
+            .limit(500);
 
-          let newGaragesFull: Garage[] = [];
-          if (newIds.length > 0) {
-            const newRes = await supabase
-              .from('garages')
-              .select('*')
-              .in('id', newIds);
-            if (newRes.data) newGaragesFull = newRes.data.map(mapGarage);
-          }
-
-          const lightMap = new Map(lightRes.data.map((r: any) => [r.id, r]));
-          const nextGarages = currentGarages
-            .filter((g) => {
-              const update: any = lightMap.get(g.id);
-              return !update || update.is_active !== false;
-            })
-            .map((g) => {
-              const update: any = lightMap.get(g.id);
-              if (update) {
-                const isDirectory = update.garage_type === 'directory' || update.type === 'directory' || update.is_vip === false;
-                const nextSpots = update.available_spots ?? g.availableSpots;
-                const nextBasePrice = Number(update.base_price || g.basePrice);
-                if (g.availableSpots !== nextSpots || g.basePrice !== nextBasePrice) {
-                  garagesUpdated = true;
-                }
-                return {
-                  ...g,
-                  availableSpots: nextSpots,
-                  basePrice: nextBasePrice,
-                  pricePerHour: nextBasePrice,
-                  pendingPriceVotes: update.pending_price_votes != null ? Number(update.pending_price_votes) : g.pendingPriceVotes,
-                  dailyPrice: update.daily_price != null ? Number(update.daily_price) : g.dailyPrice,
-                  monthlyPrice: update.monthly_price != null ? Number(update.monthly_price) : g.monthlyPrice,
-                  isActive: update.is_active !== false,
-                  payment_mode: isDirectory ? 'cash' : (update.payment_mode || g.payment_mode),
-                  garageType: isDirectory ? 'directory' : 'vip',
-                };
-              }
-              return g;
-            });
-
-          if (newGaragesFull.length > 0 || nextGarages.length !== currentGarages.length) {
-            currentGarages = [...nextGarages, ...newGaragesFull];
+          if (fullRes.data?.length) {
+            currentGarages = fullRes.data.map(mapGarage);
+            safeSetStorage('cached_garages_v2', currentGarages);
             garagesUpdated = true;
-          } else if (garagesUpdated) {
-            currentGarages = nextGarages;
           }
+        } else {
+          // جلب فقط الحقول الديناميكية متغيرة القيمة لتوفير الـ Egress والقرص
+          const lightRes = await supabase
+            .from('garages')
+            .select('id, available_spots, base_price, pending_price_votes, daily_price, monthly_price, is_active, payment_mode, garage_type, type, is_vip')
+            .eq('is_active', true)
+            .limit(500);
 
-          if (garagesUpdated) safeSetStorage('cached_garages_v2', currentGarages);
+          if (lightRes.data) {
+            const cachedIds = new Set(currentGarages.map((g) => g.id));
+            const newIds = lightRes.data.filter((r: any) => !cachedIds.has(r.id)).map((r: any) => r.id);
+            let newGaragesFull: Garage[] = [];
+
+            if (newIds.length > 0) {
+              const newRes = await supabase
+                .from('garages')
+                .select('*')
+                .in('id', newIds);
+              if (newRes.data) newGaragesFull = newRes.data.map(mapGarage);
+            }
+
+            const lightMap = new Map(lightRes.data.map((r: any) => [r.id, r]));
+            const nextGarages = currentGarages
+              .filter((g) => {
+                const update: any = lightMap.get(g.id);
+                return !update || update.is_active !== false;
+              })
+              .map((g) => {
+                const update: any = lightMap.get(g.id);
+                if (update) {
+                  const isDirectory = update.garage_type === 'directory' || update.type === 'directory' || update.is_vip === false;
+                  const nextSpots = update.available_spots ?? g.availableSpots;
+                  const nextBasePrice = Number(update.base_price || g.basePrice);
+                  if (g.availableSpots !== nextSpots || g.basePrice !== nextBasePrice) {
+                    garagesUpdated = true;
+                  }
+                  return {
+                    ...g,
+                    availableSpots: nextSpots,
+                    basePrice: nextBasePrice,
+                    pricePerHour: nextBasePrice,
+                    pendingPriceVotes: update.pending_price_votes != null ? Number(update.pending_price_votes) : g.pendingPriceVotes,
+                    dailyPrice: update.daily_price != null ? Number(update.daily_price) : g.dailyPrice,
+                    monthlyPrice: update.monthly_price != null ? Number(update.monthly_price) : g.monthlyPrice,
+                    isActive: update.is_active !== false,
+                    payment_mode: isDirectory ? 'cash' : (update.payment_mode || g.payment_mode),
+                    garageType: isDirectory ? 'directory' : 'vip',
+                  };
+                }
+                return g;
+              });
+
+            if (newGaragesFull.length > 0 || nextGarages.length !== currentGarages.length) {
+              currentGarages = [...nextGarages, ...newGaragesFull];
+              garagesUpdated = true;
+            } else if (garagesUpdated) {
+              currentGarages = nextGarages;
+            }
+            if (garagesUpdated) safeSetStorage('cached_garages_v2', currentGarages);
+          }
         }
       }
 
-      // ⚡ 3. تخصيص الاستعلامات حسب الدور لمنع الحمل الزائد
+      // ⚡ 2. تخصيص الاستعلامات ومنع تسريب بيانات الأدمن للزوار
       const view = get().view;
       const user = get().currentUser;
       const currentGarageId = get().currentGarageId;
 
-      // 🛑 لو المستخدم مش مسجل دخول وهو في وضع user، لا نرهق السيرفر بالبحث عن جلسات عامة لا تخصه
+      // لو زائر عادي في شاشة العميل ولم يدخل بعد، نكتفي بالجراجات
       if (view === 'user' && !user) {
         if (garagesUpdated) {
           set({ garages: currentGarages });
@@ -1112,12 +1086,13 @@ export const useStore = create<AppState>((set, get) => ({
       let incomingPromise: PromiseLike<{ data: any[] | null }>;
       let messagesPromise: PromiseLike<{ data: any[] | null }>;
 
+      const SESSIONS_FIELDS = 'id, garage_id, car_plate, start_time, end_time, total_price, payment_method, status, source, agreed_price, revenue_confirmed, added_by, customer_phone, customer_name, incoming_car_id, started_by, commission_amount, net_revenue, settled, settled_at, free_minutes_applied, is_first_free_session, shield_cost';
+
       if (view === 'user' && user) {
         const userPhone = user.phone ? normalizePhone(user.phone) : '';
         const userPlate = user.carPlate ? normalizePlate(user.carPlate) : '';
-
-        let sQuery = supabase.from('sessions').select('*').order('created_at', { ascending: false }).limit(30);
-        let icQuery = supabase.from('incoming_cars').select('*').eq('status', 'coming').order('created_at', { ascending: false }).limit(15);
+        let sQuery = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(20);
+        let icQuery = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(10);
 
         if (userPhone && userPlate) {
           sQuery = sQuery.or(`customer_phone.eq.${userPhone},car_plate.eq.${userPlate}`);
@@ -1133,23 +1108,31 @@ export const useStore = create<AppState>((set, get) => ({
         sessionsPromise = sQuery;
         incomingPromise = icQuery;
         topupsPromise = userPhone
-          ? supabase.from('wallet_topups').select('*').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
+          ? supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
           : Promise.resolve({ data: null });
         messagesPromise = userPhone
-          ? supabase.from('messages').select('*').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
+          ? supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
           : Promise.resolve({ data: null });
+
       } else if (view === 'garage' && currentGarageId) {
-        sessionsPromise = supabase.from('sessions').select('*').eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(200);
-        incomingPromise = supabase.from('incoming_cars').select('*').eq('status', 'coming').eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(30);
-        // لا نرسل طلبات شبكية لـ wallet_topups و messages في وضع الجراج
+        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(100);
+        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(20);
         topupsPromise = Promise.resolve({ data: null });
         messagesPromise = Promise.resolve({ data: null });
+
+      } else if (view === 'admin') {
+        // 🔒 وضع الأدمن الصريح فقط
+        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(200);
+        topupsPromise = supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').order('created_at', { ascending: false }).limit(50);
+        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(40);
+        messagesPromise = supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').order('created_at', { ascending: false }).limit(40);
+
       } else {
-        // وضع الأدمن
-        sessionsPromise = supabase.from('sessions').select('*').order('created_at', { ascending: false }).limit(500);
-        topupsPromise = supabase.from('wallet_topups').select('*').order('created_at', { ascending: false }).limit(50);
-        incomingPromise = supabase.from('incoming_cars').select('*').eq('status', 'coming').order('created_at', { ascending: false }).limit(50);
-        messagesPromise = supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(50);
+        // أي حالة أخرى (شاشة جراج بدون id أو غيرها) لا تطلب شيئاً
+        sessionsPromise = Promise.resolve({ data: null });
+        topupsPromise = Promise.resolve({ data: null });
+        incomingPromise = Promise.resolve({ data: null });
+        messagesPromise = Promise.resolve({ data: null });
       }
 
       const [activeSessionsRes, w, ic, msgs] = await Promise.all([
@@ -1165,13 +1148,11 @@ export const useStore = create<AppState>((set, get) => ({
       const nextIncoming = ic.data ? ic.data.map(mapIncoming).filter((c) => c.status === 'coming') : get().incomingCars;
       const nextMessages = msgs.data ? msgs.data.map(mapMessage) : get().messages;
 
-      // حفظ كاش سريع لجلسات العميل والسيارات القادمة ليفتح التطبيق فوراً على شاشة الجلسة أو التوجيه
       if (view === 'user') {
         safeSetStorage('cached_user_sessions_v2', finalSessions.slice(0, 15));
         safeSetStorage('cached_incoming_cars_v2', nextIncoming.slice(0, 10));
       }
 
-      // ⚡ تحديث الـ State فقط للأجزاء التي تغيرت فعلياً لمنع إعادة الرسم العشوائية
       const statePatch: Partial<AppState> = {};
       if (garagesUpdated) statePatch.garages = currentGarages;
       if (haveSessionsChanged(get().sessions, finalSessions)) statePatch.sessions = finalSessions;
@@ -1183,9 +1164,10 @@ export const useStore = create<AppState>((set, get) => ({
         set(statePatch);
       }
 
-      // 💳 4. تحديث بيانات المستخدم فقط عند وجود تغير حقيقي
+      // 💳 3. مزامنة بيانات المستخدم بكبح زمني 45 ثانية
       const currentUserInStore = get().currentUser;
-      if (currentUserInStore?.phone) {
+      if (currentUserInStore?.phone && (now - lastUserDbSyncTime > USER_SYNC_THROTTLE_MS)) {
+        lastUserDbSyncTime = now;
         const { data: userData } = await supabase
           .from('users')
           .select('wallet, has_used_free_session, bonus_balance, shield_activated, shield_phone, shield_code')
@@ -1228,12 +1210,12 @@ export const useStore = create<AppState>((set, get) => ({
       isFetchingAllInProgress = false;
     }
   },
+
   addGarage: async (g) => {
     const isDirectory = g.garageType === 'directory';
     const finalPrice = isDirectory 
       ? (g.priceType === 'daily' ? g.dailyPrice : g.priceType === 'monthly' ? g.monthlyPrice : (g.basePrice || 20))
       : (g.basePrice || 15);
-
     const { data, error } = await supabase.from('garages').insert({
       name: g.name, 
       username: isDirectory ? `dir_${Date.now()}` : (g.username || `g_${Date.now()}`), 
@@ -1273,6 +1255,7 @@ export const useStore = create<AppState>((set, get) => ({
       });
     }
   },
+
   updateGarage: async (id, updates) => {
     set((st) => {
       const updated = st.garages.map((g) => {
@@ -1283,14 +1266,11 @@ export const useStore = create<AppState>((set, get) => ({
       safeSetStorage('cached_garages_v2', updated);
       return { garages: updated };
     });
-
     if (!isSupabaseConfigured()) return;
-
     const isDirectory = updates.garageType === 'directory';
     const finalPrice = isDirectory 
       ? (updates.priceType === 'daily' ? updates.dailyPrice : updates.priceType === 'monthly' ? updates.monthlyPrice : (updates.basePrice || 20))
       : updates.basePrice;
-
     const dbUpdates: Record<string, unknown> = {};
     if (updates.isActive !== undefined) dbUpdates.is_active = updates.isActive;
     if (updates.name !== undefined) dbUpdates.name = updates.name;
@@ -1318,29 +1298,25 @@ export const useStore = create<AppState>((set, get) => ({
     if (updates.monthlyPrice !== undefined) dbUpdates.monthly_price = updates.monthlyPrice;
     if (updates.lastPriceUpdate !== undefined) dbUpdates.last_price_update = updates.lastPriceUpdate;
     if (updates.priceUpdatedBy !== undefined) dbUpdates.price_updated_by = updates.priceUpdatedBy;
-
     if (Object.keys(dbUpdates).length > 0) {
       await supabase.from('garages').update(dbUpdates).eq('id', id);
     }
   },
+
   reportPriceUpdate: async (garageId, newPrice, priceType = 'hourly') => {
     const garage = get().garages.find(g => g.id === garageId);
     if (!garage) return;
-
     const user = get().currentUser;
     const userPhone = user?.phone ? normalizePhone(user.phone) : `anon_${Date.now()}`;
-
     const { data: dbGarage } = await supabase
       .from('garages')
       .select('pending_price_votes, voter_phones, base_price')
       .eq('id', garageId)
       .maybeSingle();
-
     const pendingPrice = dbGarage?.pending_price_votes ? Number(dbGarage.pending_price_votes) : null;
     const voterPhonesStr = dbGarage?.voter_phones || '';
     let voterPhones = voterPhonesStr ? voterPhonesStr.split(',') : [];
     const threshold = 3; 
-
     let finalBasePrice = garage.basePrice;
     let nextPendingPrice = pendingPrice;
     let nextVoterPhonesStr = voterPhonesStr;
@@ -1352,7 +1328,6 @@ export const useStore = create<AppState>((set, get) => ({
       } else {
         voterPhones.push(userPhone);
         const currentVotes = voterPhones.length;
-
         if (currentVotes >= threshold) {
           finalBasePrice = newPrice;
           nextPendingPrice = null;
@@ -1395,10 +1370,10 @@ export const useStore = create<AppState>((set, get) => ({
       }
       await supabase.from('garages').update(updatePayload).eq('id', garageId);
     }
-
     const votesCount = nextVoterPhonesStr ? nextVoterPhonesStr.split(',').length : 0;
     return { success: true, status: actionStatus, votes: votesCount, required: threshold };
   },
+
   adjustGarageSpots: async (id, delta) => {
     set((st) => {
       const updated = st.garages.map((g) => g.id === id ? { ...g, availableSpots: Math.max(0, Math.min(g.capacity, g.availableSpots + delta)) } : g);
@@ -1413,14 +1388,13 @@ export const useStore = create<AppState>((set, get) => ({
       }
     } catch {}
   },
+
   addSession: async (s) => {
     if (sessionStartLocks.size > 50) sessionStartLocks.clear();
     const normalizedPlate = normalizePlate(s.carPlate);
     if (!normalizedPlate) return '';
-
     const sessionId = crypto.randomUUID();
     const lockKey = `${normalizedPlate}::${s.source}`;
-
     if (sessionStartLocks.has(lockKey)) {
       const existing = get().sessions.find((x) => samePlate(x.carPlate, normalizedPlate) && x.status === 'active');
       return existing?.id ?? '';
@@ -1443,21 +1417,19 @@ export const useStore = create<AppState>((set, get) => ({
             const todayStart = new Date(now);
             todayStart.setHours(0, 0, 0, 0);
             const todayStartISO = todayStart.toISOString();
-
             const { data: todayAll } = cleanPhone
               ? await supabase
                   .from('sessions')
                   .select('id, is_first_free_session')
                   .eq('customer_phone', cleanPhone)
                   .gte('created_at', todayStartISO)
-                  .limit(50)
+                  .limit(20)
               : await supabase
                   .from('sessions')
                   .select('id, is_first_free_session')
                   .eq('car_plate', normalizedPlate)
                   .gte('created_at', todayStartISO)
-                  .limit(50);
-
+                  .limit(20);
             const freeCount = todayAll?.filter((row: any) =>
               row.is_first_free_session === true || row.is_first_free_session === 'true'
             ).length || 0;
@@ -1470,7 +1442,6 @@ export const useStore = create<AppState>((set, get) => ({
       }
 
       const startTimeISO = typeof s.startTime === 'string' ? s.startTime : new Date(getServerNow()).toISOString();
-
       const optimisticSession: ParkingSession = {
         ...s,
         id: sessionId,
@@ -1528,18 +1499,17 @@ export const useStore = create<AppState>((set, get) => ({
           });
         }
       }
-
       return sessionId;
     } finally {
       sessionStartLocks.delete(lockKey);
     }
   },
+
   endSession: async (id, totalPrice, paymentMethod, freeMinutesApplied = 0, addedBy) => {
     if (sessionEndLocks.size > 50) sessionEndLocks.clear();
     const nowISO = new Date(getServerNow()).toISOString();
     const session = get().sessions.find((s) => s.id === id);
     if (!session || session.status !== 'active') return;
-
     const lockKey = `${session.garageId}:${normalizePlate(session.carPlate)}`;
     if (sessionEndLocks.has(lockKey)) return;
     sessionEndLocks.add(lockKey);
@@ -1548,7 +1518,6 @@ export const useStore = create<AppState>((set, get) => ({
       const safeTotalPrice = Number.isFinite(Number(totalPrice)) && Number(totalPrice) > 0
         ? Math.round(Number(totalPrice) * 100) / 100
         : 0;
-
       const garage = get().garages.find((g) => g.id === session.garageId);
       const commissionRate = Number(garage?.commissionRate ?? 10);
       const isAppSession = session.source === 'app';
@@ -1556,7 +1525,6 @@ export const useStore = create<AppState>((set, get) => ({
       const netRevenue = Math.round((safeTotalPrice - commissionAmount) * 100) / 100;
       const isAutoConfirmed = paymentMethod === 'wallet';
       const finalAddedBy = resolveAddedBy(addedBy ?? session.addedBy);
-
       const endedSession: ParkingSession = {
         ...session,
         endTime: nowISO,
@@ -1582,7 +1550,6 @@ export const useStore = create<AppState>((set, get) => ({
       if (paymentMethod === 'wallet' && isAppSession && safeTotalPrice > 0) {
         await get().deductWallet(safeTotalPrice);
       }
-
       if (session.isFirstFreeSession || session.isFreeSession) {
         await get().markFreeSessionUsed();
       }
@@ -1609,6 +1576,7 @@ export const useStore = create<AppState>((set, get) => ({
       setTimeout(() => sessionEndLocks.delete(lockKey), 500);
     }
   },
+
   confirmRevenue: async (sessionId, addedBy) => {
     set((st) => ({ sessions: st.sessions.map((s) => (s.id === sessionId ? { ...s, revenueConfirmed: true } : s)) }));
     if (isSupabaseConfigured()) {
@@ -1617,12 +1585,14 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('sessions').update(updateData).eq('id', sessionId);
     }
   },
+
   unconfirmRevenue: async (sessionId) => {
     set((st) => ({ sessions: st.sessions.map((s) => (s.id === sessionId ? { ...s, revenueConfirmed: false } : s)) }));
     if (isSupabaseConfigured()) {
       await supabase.from('sessions').update({ revenue_confirmed: false }).eq('id', sessionId);
     }
   },
+
   assignSessionToValet: async (sessionId, valetName) => {
     if (!sessionId || !valetName) return;
     set((st) => ({
@@ -1632,12 +1602,14 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('sessions').update({ added_by: valetName }).eq('id', sessionId);
     }
   },
+
   cancelSession: (id) => {
     const session = get().sessions.find((s) => s.id === id);
     set((st) => ({ sessions: st.sessions.filter((s) => s.id !== id) }));
     if (session && session.status === 'active') get().adjustGarageSpots(session.garageId, +1);
     if (isSupabaseConfigured()) supabase.from('sessions').delete().eq('id', id);
   },
+
   removeSession: async (id) => {
     const target = get().sessions.find((s) => s.id === id);
     set((st) => ({ sessions: st.sessions.filter((s) => s.id !== id) }));
@@ -1646,6 +1618,7 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('sessions').delete().eq('id', id);
     }
   },
+
   addOffer: (o) => {
     const newO: Offer = { ...o, id: uid(), timestamp: Date.now() };
     set((st) => ({ offers: [newO, ...st.offers].slice(0, 20) }));
@@ -1658,6 +1631,7 @@ export const useStore = create<AppState>((set, get) => ({
       });
     }
   },
+
   updateOffer: (id, status, counterPrice) => {
     set((st) => ({ offers: st.offers.map((o) => (o.id === id ? { ...o, status, counterPrice } : o)) }));
     if (isSupabaseConfigured()) {
@@ -1666,19 +1640,19 @@ export const useStore = create<AppState>((set, get) => ({
       supabase.from('offers').update(u).eq('id', id);
     }
   },
+
   cancelOffer: (id) => {
     set((st) => ({ offers: st.offers.filter((o) => o.id !== id) }));
     if (isSupabaseConfigured()) supabase.from('offers').delete().eq('id', id);
   },
+
   addWalletTopUp: (w) => {
     if (topUpSubmitLock) return;
     topUpSubmitLock = true;
     setTimeout(() => { topUpSubmitLock = false; }, 1500);
-
     const bonus = w.bonus ?? w.bonusAmount ?? calculateBonus(w.amount);
     const newW: WalletTopUp = { ...w, id: uid(), status: 'pending', timestamp: Date.now(), bonusAmount: bonus };
     set((st) => ({ walletTopUps: [newW, ...st.walletTopUps].slice(0, 20) }));
-
     if (isSupabaseConfigured()) {
       supabase.from('wallet_topups').insert({
         user_id: w.userId || w.user_id, 
@@ -1694,11 +1668,11 @@ export const useStore = create<AppState>((set, get) => ({
       });
     }
   },
+
   approveTopUp: async (id) => {
     if (topUpApproveLocks.has(id)) return;
     const target = get().walletTopUps.find((w) => w.id === id);
     if (!target || target.status !== 'pending') return;
-
     topUpApproveLocks.add(id);
     const bonus = target.bonusAmount ?? calculateBonus(target.amount);
     const totalCredit = target.amount + bonus;
@@ -1716,14 +1690,12 @@ export const useStore = create<AppState>((set, get) => ({
           .from('wallet_topups')
           .update({ status: 'approved', bonus_amount: bonus })
           .eq('id', id);
-
         if (userPhone) {
           const { data: u } = await supabase
             .from('users')
             .select('wallet')
             .eq('phone', userPhone)
             .maybeSingle();
-
           if (u) {
             const newWallet = Number(u.wallet || 0) + totalCredit;
             await supabase
@@ -1733,7 +1705,6 @@ export const useStore = create<AppState>((set, get) => ({
           }
         }
       }
-
       const currentUser = get().currentUser;
       if (currentUser && normalizePhone(currentUser.phone) === userPhone) {
         const updated = { ...currentUser, wallet: (currentUser.wallet || 0) + totalCredit };
@@ -1752,6 +1723,7 @@ export const useStore = create<AppState>((set, get) => ({
       setTimeout(() => topUpApproveLocks.delete(id), 1000);
     }
   },
+
   rejectTopUp: async (id) => {
     set((st) => ({
       walletTopUps: st.walletTopUps.map((w) => (w.id === id ? { ...w, status: 'rejected' as const } : w)),
@@ -1760,29 +1732,25 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('wallet_topups').update({ status: 'rejected' }).eq('id', id);
     }
   },
+
   addIncomingCar: async (c) => {
     const lockKey = `${c.garageId}:${normalizePlate(c.carPlate)}`;
     if (incomingCarLocks.has(lockKey)) return;
     incomingCarLocks.add(lockKey);
-
     try {
       const incomingId = crypto.randomUUID();
       const newC: IncomingCar = { ...c, id: incomingId, startTime: Date.now(), status: 'coming' };
-
       set((st) => {
         const next = [newC, ...st.incomingCars].slice(0, 30);
         if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
         return { incomingCars: next };
       });
-
       if (!isSupabaseConfigured()) return;
-
       const { data } = await supabase.from('incoming_cars').insert({
         id: incomingId, garage_id: c.garageId, car_plate: c.carPlate,
         customer_name: c.customerName, customer_phone: c.customerPhone,
         agreed_price: c.agreedPrice, estimated_arrival: c.estimatedArrival,
       }).select().single();
-
       if (data) {
         set((st) => {
           const next = st.incomingCars.map((x) => (x.id === incomingId ? mapIncoming(data) : x));
@@ -1794,6 +1762,7 @@ export const useStore = create<AppState>((set, get) => ({
       setTimeout(() => incomingCarLocks.delete(lockKey), 1500);
     }
   },
+
   removeIncomingCar: async (id) => {
     set((st) => {
       const next = st.incomingCars.filter((c) => c.id !== id);
@@ -1805,6 +1774,7 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('incoming_cars').delete().eq('id', id);
     } catch {}
   },
+
   addMessage: async (msg) => {
     const cleanMsg = {
       ...msg,
@@ -1812,19 +1782,15 @@ export const useStore = create<AppState>((set, get) => ({
       subject: msg.subject ? sanitizeInput(msg.subject) : undefined,
       userName: msg.userName ? sanitizeInput(msg.userName) : undefined,
     };
-
     const optimisticMessage: Message = { ...cleanMsg, id: uid(), status: 'pending', timestamp: Date.now() };
     set((st) => ({ messages: [optimisticMessage, ...st.messages].slice(0, 20) }));
-
     if (!isSupabaseConfigured()) return { success: true };
-
     try {
       const { data, error = null } = await supabase.from('messages').insert({
         user_phone: cleanMsg.userPhone, user_name: cleanMsg.userName ?? null,
         car_plate: cleanMsg.carPlate ?? null, type: cleanMsg.type,
         subject: cleanMsg.subject ?? null, message: cleanMsg.message,
       }).select().single();
-
       if (error) return { success: false, error: error.message };
       if (data) set((st) => ({ messages: st.messages.map((m) => (m.id === optimisticMessage.id ? mapMessage(data) : m)) }));
       return { success: true };
@@ -1832,6 +1798,7 @@ export const useStore = create<AppState>((set, get) => ({
       return { success: false, error: 'حدث خطأ' };
     }
   },
+
   replyMessage: async (id, reply) => {
     const now = Date.now();
     const cleanReply = sanitizeInput(reply);
@@ -1840,6 +1807,7 @@ export const useStore = create<AppState>((set, get) => ({
       await supabase.from('messages').update({ reply: cleanReply, status: 'replied', replied_at: new Date(now).toISOString() }).eq('id', id);
     }
   },
+
   closeMessage: async (id) => {
     set((st) => ({ messages: st.messages.map((msg) => (msg.id === id ? { ...msg, status: 'closed' as const } : msg)) }));
     if (isSupabaseConfigured()) {
@@ -1848,7 +1816,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 }));
 
-// ===================== Realtime الفائق (Delta In-Memory بدون طلبات HTTP إضافية) =====================
+// ===================== Realtime Delta In-Memory =====================
 let realtimeStarted = false;
 let pollingInterval: ReturnType<typeof setInterval> | null = null;
 let isOperationInProgress = false;
@@ -1882,11 +1850,11 @@ export function setupRealtime() {
   if (realtimeStarted) return;
   realtimeStarted = true;
 
-  // 1. اشتراك Realtime Delta مباشر يحدث الذاكرة في 0ms بدون استدعاء fetchAll()
   if (isSupabaseConfigured()) {
     try {
       const realtimeChannel = supabase.channel('parq_realtime_delta_v2');
 
+      // 1. مزامنة الجلسات لحظياً
       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'sessions' }, (payload: any) => {
         const st = useStore.getState();
         if (payload.eventType === 'DELETE' && payload.old?.id) {
@@ -1912,7 +1880,7 @@ export function setupRealtime() {
         }
       });
 
-      // 🔕 اشتراك العربيات القادمة (مطفي بـ FEATURE_FLAGS.incomingCars)
+      // 2. مزامنة العربيات القادمة (إن كانت مفعلة)
       if (FEATURE_FLAGS.incomingCars) {
         realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'incoming_cars' }, (payload: any) => {
           const st = useStore.getState();
@@ -1952,6 +1920,7 @@ export function setupRealtime() {
         });
       }
 
+      // 3. مزامنة تحديثات الجراجات لحظياً
       realtimeChannel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'garages' }, (payload: any) => {
         if (!payload.new) return;
         const st = useStore.getState();
@@ -1961,6 +1930,7 @@ export function setupRealtime() {
         useStore.setState({ garages: next });
       });
 
+      // 4. مزامنة شحن المحفظة لحظياً
       realtimeChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'wallet_topups' }, (payload: any) => {
         if (!payload.new) return;
         const st = useStore.getState();
@@ -1979,17 +1949,16 @@ export function setupRealtime() {
     } catch {}
   }
 
-  // 2. تحديث احتياطي هادئ كل 30 ثانية عندما تكون الشاشة مرئية (مطفي لو مفيش ميزة محتاجاه)
+  // 2. تحديث احتياطي هادئ كل 60 ثانية عندما تكون الشاشة مرئية فقط
   const startPolling = () => {
     if (pollingInterval) clearInterval(pollingInterval);
     pollingInterval = setInterval(() => {
       if (!isOperationInProgress && document.visibilityState === 'visible') {
         useStore.getState().fetchAll();
       }
-    }, 30000);
+    }, 60000); // رفع الفاصل من 30 ثانية إلى 60 ثانية لتوفير موارد السيرفر
   };
 
-  // 🔕 الـ polling بيشتغل بس لو أي ميزة بتعتمد عليه مفعّلة
   const POLLING_ENABLED = FEATURE_FLAGS.incomingCars || FEATURE_FLAGS.valet || FEATURE_FLAGS.garageDashboard;
   if (POLLING_ENABLED) startPolling();
 
