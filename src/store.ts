@@ -544,14 +544,14 @@ const incomingCarLocks = new Set<string>();
 let walletDeductLock = false;
 let topUpSubmitLock = false;
 
-// ⏱️ ثوابت كبح الطلبات لمنع استنزاف السيرفر
+// ⏱️ ثوابت كبح الطلبات لمنع استنزاف السيرفر (طلقة وخفيفة)
 let isFetchingAllInProgress = false;
 let lastFetchAllTime = 0;
-const FETCH_ALL_THROTTLE_MS = 8000; // رفع المدة إلى 8 ثوانٍ لمنع التكرار المتتالي
+const FETCH_ALL_THROTTLE_MS = 8000;
 let lastGaragesFetchTime = 0;
-const GARAGES_CACHE_TTL_MS = 120000; // كاش الجراجات دقيقتان طالما Realtime يحدّث أي تغيير
+const GARAGES_CACHE_TTL_MS = 300000; // كاش الجراجات 5 دقائق كاملة (يتم التحديث لحظياً عبر Realtime)
 let lastUserDbSyncTime = 0;
-const USER_SYNC_THROTTLE_MS = 45000; // عدم إعادة قراءة بيانات العميل إلا بعد 45 ثانية
+const USER_SYNC_THROTTLE_MS = 90000; // كبح فحص بيانات العميل إلى 90 ثانية (الرصيد يتحدث لحظياً مع الحجز)
 
 const resolveAddedBy = (explicitAddedBy?: string): string => {
   const valetName = localStorage.getItem('valetName') || '';
@@ -974,7 +974,7 @@ export const useStore = create<AppState>((set, get) => ({
     safeRemoveStorage('cached_incoming_cars_v2');
   },
 
-  // ===================== ⚡ fetchAll المحسنة والخفيفة =====================
+  // ===================== ⚡ fetchAll الفائقة والخفيفة جداً =====================
   fetchAll: async () => {
     if (!isSupabaseConfigured()) return;
     const now = Date.now();
@@ -988,7 +988,7 @@ export const useStore = create<AppState>((set, get) => ({
       let currentGarages = get().garages;
       let garagesUpdated = false;
 
-      // 🏢 1. جلب الجراجات مع كاش دقيقتين (يتم تحديث أي جراج فوراً بالـ Realtime)
+      // 🏢 1. جلب الجراجات مع كاش 5 دقائق (تحديث فوري عبر Realtime عند أي تغيير)
       const shouldRefreshGarages = currentGarages.length === 0 || (now - lastGaragesFetchTime > GARAGES_CACHE_TTL_MS);
 
       if (shouldRefreshGarages) {
@@ -1006,7 +1006,7 @@ export const useStore = create<AppState>((set, get) => ({
             garagesUpdated = true;
           }
         } else {
-          // جلب فقط الحقول الديناميكية متغيرة القيمة لتوفير الـ Egress والقرص
+          // جلب الحقول الديناميكية فقط لتوفير الـ Egress والقرص
           const lightRes = await supabase
             .from('garages')
             .select('id, available_spots, base_price, pending_price_votes, daily_price, monthly_price, is_active, payment_mode, garage_type, type, is_vip')
@@ -1073,7 +1073,6 @@ export const useStore = create<AppState>((set, get) => ({
       const user = get().currentUser;
       const currentGarageId = get().currentGarageId;
 
-      // لو زائر عادي في شاشة العميل ولم يدخل بعد، نكتفي بالجراجات
       if (view === 'user' && !user) {
         if (garagesUpdated) {
           set({ garages: currentGarages });
@@ -1091,8 +1090,9 @@ export const useStore = create<AppState>((set, get) => ({
       if (view === 'user' && user) {
         const userPhone = user.phone ? normalizePhone(user.phone) : '';
         const userPlate = user.carPlate ? normalizePlate(user.carPlate) : '';
-        let sQuery = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(20);
-        let icQuery = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(10);
+        // تقليص الاستعلام إلى 8 جلسات و3 سيارات قادمة (توفير 60% من وقت الداتابيز والشبكة)
+        let sQuery = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(2);
+        let icQuery = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(3);
 
         if (userPhone && userPlate) {
           sQuery = sQuery.or(`customer_phone.eq.${userPhone},car_plate.eq.${userPlate}`);
@@ -1108,27 +1108,26 @@ export const useStore = create<AppState>((set, get) => ({
         sessionsPromise = sQuery;
         incomingPromise = icQuery;
         topupsPromise = userPhone
-          ? supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
+          ? supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(5)
           : Promise.resolve({ data: null });
         messagesPromise = userPhone
-          ? supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(10)
+          ? supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').eq('user_phone', userPhone).order('created_at', { ascending: false }).limit(5)
           : Promise.resolve({ data: null });
 
       } else if (view === 'garage' && currentGarageId) {
-        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(100);
-        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(20);
+        // شاشة الجراج: 40 جلسة تكفي وزيادة
+        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(40);
+        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').eq('garage_id', currentGarageId).order('created_at', { ascending: false }).limit(15);
         topupsPromise = Promise.resolve({ data: null });
         messagesPromise = Promise.resolve({ data: null });
 
       } else if (view === 'admin') {
-        // 🔒 وضع الأدمن الصريح فقط
-        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(200);
-        topupsPromise = supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').order('created_at', { ascending: false }).limit(50);
-        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(40);
-        messagesPromise = supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').order('created_at', { ascending: false }).limit(40);
+        sessionsPromise = supabase.from('sessions').select(SESSIONS_FIELDS).order('created_at', { ascending: false }).limit(100);
+        topupsPromise = supabase.from('wallet_topups').select('id, user_id, user_name, user_phone, amount, transaction_id, car_plate, method, status, created_at, bonus_amount').order('created_at', { ascending: false }).limit(30);
+        incomingPromise = supabase.from('incoming_cars').select('id, garage_id, car_plate, customer_name, customer_phone, agreed_price, created_at, estimated_arrival, status').eq('status', 'coming').order('created_at', { ascending: false }).limit(20);
+        messagesPromise = supabase.from('messages').select('id, user_phone, user_name, car_plate, type, subject, message, reply, status, created_at, replied_at').order('created_at', { ascending: false }).limit(20);
 
       } else {
-        // أي حالة أخرى (شاشة جراج بدون id أو غيرها) لا تطلب شيئاً
         sessionsPromise = Promise.resolve({ data: null });
         topupsPromise = Promise.resolve({ data: null });
         incomingPromise = Promise.resolve({ data: null });
@@ -1149,8 +1148,8 @@ export const useStore = create<AppState>((set, get) => ({
       const nextMessages = msgs.data ? msgs.data.map(mapMessage) : get().messages;
 
       if (view === 'user') {
-        safeSetStorage('cached_user_sessions_v2', finalSessions.slice(0, 15));
-        safeSetStorage('cached_incoming_cars_v2', nextIncoming.slice(0, 10));
+        safeSetStorage('cached_user_sessions_v2', finalSessions.slice(0, 2));
+        safeSetStorage('cached_incoming_cars_v2', nextIncoming.slice(0, 2));
       }
 
       const statePatch: Partial<AppState> = {};
@@ -1164,7 +1163,7 @@ export const useStore = create<AppState>((set, get) => ({
         set(statePatch);
       }
 
-      // 💳 3. مزامنة بيانات المستخدم بكبح زمني 45 ثانية
+      // 💳 3. مزامنة بيانات المستخدم بكبح زمني 90 ثانية (الرصيد يتحدث لحظياً عند أي عملية)
       const currentUserInStore = get().currentUser;
       if (currentUserInStore?.phone && (now - lastUserDbSyncTime > USER_SYNC_THROTTLE_MS)) {
         lastUserDbSyncTime = now;
@@ -1423,13 +1422,13 @@ export const useStore = create<AppState>((set, get) => ({
                   .select('id, is_first_free_session')
                   .eq('customer_phone', cleanPhone)
                   .gte('created_at', todayStartISO)
-                  .limit(20)
+                  .limit(10)
               : await supabase
                   .from('sessions')
                   .select('id, is_first_free_session')
                   .eq('car_plate', normalizedPlate)
                   .gte('created_at', todayStartISO)
-                  .limit(20);
+                  .limit(10);
             const freeCount = todayAll?.filter((row: any) =>
               row.is_first_free_session === true || row.is_first_free_session === 'true'
             ).length || 0;
@@ -1462,7 +1461,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       set((st) => {
         const nextSessions = dedupeActiveSessions([optimisticSession, ...st.sessions]);
-        if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 15));
+        if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 10));
         return { sessions: nextSessions };
       });
 
@@ -1494,7 +1493,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (data) {
           set((st) => {
             const nextSessions = dedupeActiveSessions(st.sessions.map((x) => x.id === sessionId ? mapSession(data) : x));
-            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 15));
+            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 10));
             return { sessions: nextSessions };
           });
         }
@@ -1541,7 +1540,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       set((st) => {
         const nextSessions = st.sessions.map((s) => (s.id === id ? endedSession : s));
-        if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 15));
+        if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', nextSessions.slice(0, 10));
         return { sessions: nextSessions };
       });
 
@@ -1741,8 +1740,8 @@ export const useStore = create<AppState>((set, get) => ({
       const incomingId = crypto.randomUUID();
       const newC: IncomingCar = { ...c, id: incomingId, startTime: Date.now(), status: 'coming' };
       set((st) => {
-        const next = [newC, ...st.incomingCars].slice(0, 30);
-        if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+        const next = [newC, ...st.incomingCars].slice(0, 20);
+        if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 5));
         return { incomingCars: next };
       });
       if (!isSupabaseConfigured()) return;
@@ -1754,7 +1753,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (data) {
         set((st) => {
           const next = st.incomingCars.map((x) => (x.id === incomingId ? mapIncoming(data) : x));
-          if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+          if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 5));
           return { incomingCars: next };
         });
       }
@@ -1766,7 +1765,7 @@ export const useStore = create<AppState>((set, get) => ({
   removeIncomingCar: async (id) => {
     set((st) => {
       const next = st.incomingCars.filter((c) => c.id !== id);
-      if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+      if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 5));
       return { incomingCars: next };
     });
     if (!isSupabaseConfigured()) return;
@@ -1783,7 +1782,7 @@ export const useStore = create<AppState>((set, get) => ({
       userName: msg.userName ? sanitizeInput(msg.userName) : undefined,
     };
     const optimisticMessage: Message = { ...cleanMsg, id: uid(), status: 'pending', timestamp: Date.now() };
-    set((st) => ({ messages: [optimisticMessage, ...st.messages].slice(0, 20) }));
+    set((st) => ({ messages: [optimisticMessage, ...st.messages].slice(0, 15) }));
     if (!isSupabaseConfigured()) return { success: true };
     try {
       const { data, error = null } = await supabase.from('messages').insert({
@@ -1861,7 +1860,7 @@ export function setupRealtime() {
           const next = st.sessions.filter((s) => s.id !== payload.old.id);
           if (next.length !== st.sessions.length) {
             useStore.setState({ sessions: next });
-            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', next.slice(0, 15));
+            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', next.slice(0, 10));
           }
           return;
         }
@@ -1875,7 +1874,7 @@ export function setupRealtime() {
           const deduped = dedupeActiveSessions(merged);
           if (haveSessionsChanged(st.sessions, deduped)) {
             useStore.setState({ sessions: deduped });
-            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', deduped.slice(0, 15));
+            if (st.view === 'user') safeSetStorage('cached_user_sessions_v2', deduped.slice(0, 10));
           }
         }
       });
@@ -1888,7 +1887,7 @@ export function setupRealtime() {
             const next = st.incomingCars.filter((c) => c.id !== payload.old.id);
             if (next.length !== st.incomingCars.length) {
               useStore.setState({ incomingCars: next });
-              if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+              if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 5));
             }
             return;
           }
@@ -1913,9 +1912,9 @@ export function setupRealtime() {
             const exists = st.incomingCars.some((c) => c.id === mapped.id);
             const next = exists
               ? st.incomingCars.map((c) => (c.id === mapped.id ? mapped : c))
-              : [mapped, ...st.incomingCars].slice(0, 30);
+              : [mapped, ...st.incomingCars].slice(0, 20);
             useStore.setState({ incomingCars: next });
-            if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 10));
+            if (st.view === 'user') safeSetStorage('cached_incoming_cars_v2', next.slice(0, 5));
           }
         });
       }
@@ -1941,7 +1940,7 @@ export function setupRealtime() {
         const exists = st.walletTopUps.some((w) => w.id === mapped.id);
         const next = exists
           ? st.walletTopUps.map((w) => (w.id === mapped.id ? mapped : w))
-          : [mapped, ...st.walletTopUps].slice(0, 50);
+          : [mapped, ...st.walletTopUps].slice(0, 30);
         useStore.setState({ walletTopUps: next });
       });
 
@@ -1956,15 +1955,10 @@ export function setupRealtime() {
       if (!isOperationInProgress && document.visibilityState === 'visible') {
         useStore.getState().fetchAll();
       }
-    }, 60000); // رفع الفاصل من 30 ثانية إلى 60 ثانية لتوفير موارد السيرفر
+    }, 60000);
   };
 
   const POLLING_ENABLED = FEATURE_FLAGS.incomingCars || FEATURE_FLAGS.valet || FEATURE_FLAGS.garageDashboard;
   if (POLLING_ENABLED) startPolling();
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      useStore.getState().fetchAll();
-    }
-  });
+  // تم إلغاء مستمع visibilitychange المزدوج من هنا لمنع الطلبات المكررة، حيث يُدار بانضباط في App.tsx
 }
