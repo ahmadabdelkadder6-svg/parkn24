@@ -1,11 +1,10 @@
-
 // src/components/GarageListScreen.tsx
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   MapPin, Star, Search, Navigation, Locate, Plus, Receipt, MessageCircle,
   X, ChevronDown, QrCode, Copy, Edit3, Check, Minus, Menu,
-  Wallet, ShieldCheck, Radio, Sparkles
+  Wallet, ShieldCheck, Radio, Sparkles, Car
 } from 'lucide-react';
 import { useStore, Garage, ParkingSession as Session, IncomingCar, normalizePlate, normalizePhone, BOOKING_FEE, TOPUP_TIERS } from '../store';
 import { calculateDistance, distanceToMinutes, classifyDistance, formatDuration } from '../utils/distance';
@@ -14,6 +13,7 @@ import TopUpWalletModal from './TopUpWalletModal';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
 import { QRCodeCanvas } from 'qrcode.react';
+
 const BRAND = {
   blue: '#1656b8',
   blueDark: '#0e3a7d',
@@ -30,13 +30,18 @@ const BRAND = {
   navy: '#0a1628',
   shieldGold: '#d97706'
 };
+
 const MIN_UI_MOVE_METERS = 5;
 const LAST_COORDS_STORAGE_KEY = 'parkn24_last_user_coords';
+
+type LocationStatus = 'checking' | 'ready' | 'denied' | 'unavailable' | 'unsupported';
+
 interface GarageWithDistance extends Garage {
   distance: number;
   minutes: number;
   classification: 'nearby' | 'far';
 }
+
 interface GarageCardProps {
   garage: GarageWithDistance;
   index: number;
@@ -48,6 +53,7 @@ interface GarageCardProps {
   hasIncomingCar: boolean;
   disabled: boolean;
 }
+
 const safeParseTime = (value: unknown): number => {
   if (!value) return 0;
   if (typeof value === 'string') {
@@ -59,7 +65,17 @@ const safeParseTime = (value: unknown): number => {
   }
   return 0;
 };
+
+// 🚗 تنسيق عرض اللوحة فقط (اببب_23 ← ا ب ب ب  23) بدون تغيير القيمة المخزنة
+const formatPlateDisplay = (plate?: string): string => {
+  if (!plate) return '';
+  const [letters = '', digits = ''] = String(plate).split('_');
+  const spacedLetters = letters.split('').join(' ');
+  return [spacedLetters, digits].filter(Boolean).join('  ');
+};
+
 const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://parkn24.com';
+
 export const OFFICIAL_AREAS = [
   'وسط البلد والزمالك',
   'المعادي والمقطم',
@@ -75,6 +91,7 @@ export const OFFICIAL_AREAS = [
   'القناة والدلتا',
   'العاشر من رمضان',
 ] as const;
+
 const AREA_ICONS: Record<string, string> = {
   'وسط البلد والزمالك': '🏛️',
   'المعادي والمقطم': '🌳',
@@ -90,6 +107,7 @@ const AREA_ICONS: Record<string, string> = {
   'القناة والدلتا': '🌾',
   'العاشر من رمضان': '🏭',
 };
+
 const DIRECT_AREA_MAP: Record<string, string> = {
   'وسط البلد': 'وسط البلد والزمالك',
   'الزمالك': 'وسط البلد والزمالك',
@@ -141,8 +159,10 @@ const DIRECT_AREA_MAP: Record<string, string> = {
   'العاشر': 'العاشر من رمضان',
   'مدينة العاشر من رمضان': 'العاشر من رمضان'
 };
+
 // ⚡ كاش ذكي لتسريع الـ RegEx ومنع هبوط الفريمات مع سقف أمان للذاكرة
 const canonicalAreaCache = new Map<string, string>();
+
 export const getCanonicalArea = (rawArea?: string, name: string = '', location: string = ''): string => {
   const cacheKey = `${rawArea || ''}__${name}__${location}`;
   const cached = canonicalAreaCache.get(cacheKey);
@@ -188,6 +208,7 @@ export const getCanonicalArea = (rawArea?: string, name: string = '', location: 
   canonicalAreaCache.set(cacheKey, result);
   return result;
 };
+
 const AREA_CENTERS: Record<string, { lat: number; lng: number; maxRadiusKm: number }> = {
   'وسط البلد والزمالك': { lat: 30.0480, lng: 31.2300, maxRadiusKm: 6.0 },
   'المعادي والمقطم': { lat: 29.9800, lng: 31.2800, maxRadiusKm: 12.0 },
@@ -203,12 +224,14 @@ const AREA_CENTERS: Record<string, { lat: number; lng: number; maxRadiusKm: numb
   'القناة والدلتا': { lat: 30.8500, lng: 31.2000, maxRadiusKm: 70.0 },
   'العاشر من رمضان': { lat: 30.3080, lng: 31.7420, maxRadiusKm: 15.0 },
 };
+
 export default function GarageListScreen() {
   const {
     garages, setSelectedGarageId, setScreen, currentUser, sessions, incomingCars,
     offers, acknowledgedSessionIds, walletTopUps, reportPriceUpdate,
     chargeBookingFee, addIncomingCar, getDailyDeductionCount
   } = useStore();
+
   const [searchQuery, setSearchQuery] = useState('');
   const [showNearbyOnly, setShowNearbyOnly] = useState(false);
   const [showTopUp, setShowTopUp] = useState(false);
@@ -239,12 +262,16 @@ export default function GarageListScreen() {
     return { lat: 30.0444, lng: 31.2357 };
   });
   const [locationLoading, setLocationLoading] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<LocationStatus>('checking');
+  const hasFreshLocationRef = useRef(false);
+  const locationReady = locationStatus === 'ready';
   const [isBooking, setIsBooking] = useState(false);
   const [expandedArea, setExpandedArea] = useState<string | null>(null);
   const [showInsufficientModal, setShowInsufficientModal] = useState(false);
   const [pendingVipGarage, setPendingVipGarage] = useState<GarageWithDistance | null>(null);
   const [rescueIndex, setRescueIndex] = useState(0);
   const MAX_RESCUE_OPTIONS = 3;
+
   const isMountedRef = useRef(true);
   const bookingLockRef = useRef(false);
   const lastLocationRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -255,12 +282,20 @@ export default function GarageListScreen() {
   const totalStopDurationRef = useRef<number>(0);
   const lastGpsTickRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
   const toastedTopupIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => { isMountedRef.current = false; };
   }, []);
+
+  const firstName = useMemo(() => {
+    const raw = currentUser?.name?.trim();
+    return raw ? raw.split(/\s+/)[0] : 'ضيفنا';
+  }, [currentUser?.name]);
+
   const normalizedUserPlate = useMemo(() => normalizePlate(currentUser?.carPlate), [currentUser?.carPlate]);
   const cleanUserPhone = useMemo(() => currentUser?.phone ? normalizePhone(currentUser.phone) : '', [currentUser?.phone]);
+
   const activeSession = useMemo(() => {
     if (!normalizedUserPlate && !cleanUserPhone) return undefined;
     return sessions
@@ -273,6 +308,7 @@ export default function GarageListScreen() {
       })
       .sort((a, b) => safeParseTime(b.startTime) - safeParseTime(a.startTime))[0];
   }, [sessions, normalizedUserPlate, cleanUserPhone, acknowledgedSessionIds]);
+
   const hasCompletedSession = useMemo(() => {
     if (activeSession) return false;
     return sessions.some((s: Session & { customerPhone?: string; userPhone?: string }) => {
@@ -282,6 +318,7 @@ export default function GarageListScreen() {
       return samePlate || Boolean(cleanUserPhone && sPhoneClean === cleanUserPhone);
     });
   }, [sessions, normalizedUserPlate, cleanUserPhone, activeSession]);
+
   const myIncomingCar = useMemo(() => {
     if (!normalizedUserPlate && !cleanUserPhone) return undefined;
     return incomingCars
@@ -293,14 +330,17 @@ export default function GarageListScreen() {
       })
       .sort((a, b) => safeParseTime(b.startTime || 0) - safeParseTime(a.startTime || 0))[0];
   }, [incomingCars, normalizedUserPlate, cleanUserPhone]);
+
   const myTopUps = useMemo(() => {
     if (!cleanUserPhone || !walletTopUps) return [];
     return walletTopUps
-      .filter((w) => normalizePhone(w.userPhone || w.phone || '') === cleanUserPhone)
+      .filter((w) => normalizePhone(w.userPhone || (w as any).phone || '') === cleanUserPhone)
       .sort((a, b) => b.timestamp - a.timestamp)
       .slice(0, 3);
   }, [walletTopUps, cleanUserPhone]);
+
   const pendingTopUpsCount = useMemo(() => myTopUps.filter((w) => w.status === 'pending').length, [myTopUps]);
+
   // تثبيت المراجع للحفاظ على ثبات دالة handleGarageClick وعدم كسر memo الكروت
   const bookingContextRef = useRef({
     currentUser,
@@ -309,6 +349,7 @@ export default function GarageListScreen() {
     offers,
     cleanUserPhone
   });
+
   useEffect(() => {
     bookingContextRef.current = {
       currentUser,
@@ -318,14 +359,34 @@ export default function GarageListScreen() {
       cleanUserPhone
     };
   }, [currentUser, activeSession, myIncomingCar, offers, cleanUserPhone]);
+
   const stopGpsWatch = useCallback(() => {
     if (watchIdRef.current !== null && 'geolocation' in navigator) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
   }, []);
+
+  // 📍 معالجة أخطاء الموقع (رفض الإذن / GPS مقفول / انتهاء المهلة)
+  const handleGeoError = useCallback((err: GeolocationPositionError) => {
+    if (!isMountedRef.current) return;
+    setLocationLoading(false);
+    // 1 = المستخدم رفض الإذن أو الموقع مقفول للتطبيق
+    if (err.code === 1) {
+      hasFreshLocationRef.current = false;
+      stopGpsWatch();
+      setLocationStatus('denied');
+      return;
+    }
+    // 2 = الموقع غير متاح، 3 = انتهت المهلة (لا نُسقط موقعاً حديثاً وصل بالفعل)
+    if (!hasFreshLocationRef.current) {
+      setLocationStatus('unavailable');
+    }
+  }, [stopGpsWatch]);
+
   const getUserLocation = useCallback(() => {
     if (!('geolocation' in navigator)) {
+      setLocationStatus('unsupported');
       toast.error('خدمة تحديد الموقع غير مدعومة في متصفحك');
       return;
     }
@@ -334,10 +395,14 @@ export default function GarageListScreen() {
     }
     stopGpsWatch();
     setLocationLoading(true);
+    if (!hasFreshLocationRef.current) setLocationStatus('checking');
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (!isMountedRef.current) return;
         const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        hasFreshLocationRef.current = true;
+        setLocationStatus('ready');
         setUserLocation(coords);
         lastLocationRef.current = coords;
         try {
@@ -345,14 +410,15 @@ export default function GarageListScreen() {
         } catch {}
         setLocationLoading(false);
       },
-      () => {
-        if (isMountedRef.current) setLocationLoading(false);
-      },
+      handleGeoError,
       { enableHighAccuracy: true, timeout: 5000, maximumAge: 10000 }
     );
+
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
         if (!isMountedRef.current) return;
+        hasFreshLocationRef.current = true;
+        setLocationStatus('ready');
         const newLat = position.coords.latitude;
         const newLng = position.coords.longitude;
         const rawSpeed = position.coords.speed;
@@ -404,18 +470,43 @@ export default function GarageListScreen() {
         }
         setLocationLoading(false);
       },
-      () => {
-        if (!isMountedRef.current) return;
-        setLocationLoading(false);
-      },
+      handleGeoError,
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
-  }, [stopGpsWatch]);
+  }, [stopGpsWatch, handleGeoError]);
+
   const handleForceRefreshLocation = useCallback(() => {
     lastLocationRef.current = null;
     getUserLocation();
     toast.success('🚀 تم تحديث رادار الموقع الدقيق', { duration: 2500, icon: '📍' });
   }, [getUserLocation]);
+
+  const handleRetryLocation = useCallback(() => {
+    lastLocationRef.current = null;
+    getUserLocation();
+  }, [getUserLocation]);
+
+  // لو العميل فعّل الموقع من إعدادات المتصفح، نعيد التحديد تلقائياً
+  useEffect(() => {
+    let cancelled = false;
+    let permStatus: PermissionStatus | null = null;
+    const onChange = () => {
+      if (permStatus?.state === 'granted') getUserLocation();
+    };
+    navigator.permissions
+      ?.query({ name: 'geolocation' as PermissionName })
+      .then((s) => {
+        if (cancelled) return;
+        permStatus = s;
+        s.addEventListener('change', onChange);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      permStatus?.removeEventListener('change', onChange);
+    };
+  }, [getUserLocation]);
+
   // إيقاف الـ GPS تلقائياً في الخلفية لتوفير البطارية واستئنافه عند العودة
   useEffect(() => {
     getUserLocation();
@@ -432,6 +523,7 @@ export default function GarageListScreen() {
       stopGpsWatch();
     };
   }, [getUserLocation, stopGpsWatch]);
+
   // 🔄 إشعار فوري للعميل عند اعتماد شحن محفظته (بدون استدعاء fetchAll لأن الـ Store يحدث الرصيد لحظياً في الذاكرة)
   useEffect(() => {
     if (!cleanUserPhone) return;
@@ -457,6 +549,7 @@ export default function GarageListScreen() {
       supabase.removeChannel(channel);
     };
   }, [cleanUserPhone]);
+
   // حساب المسافات لجميع الجراجات مرتبة بالأقرب دائماً
   const garagesWithDistance: GarageWithDistance[] = useMemo(() => {
     return garages
@@ -468,24 +561,27 @@ export default function GarageListScreen() {
       })
       .sort((a, b) => a.distance - b.distance);
   }, [garages, userLocation]);
-  // 🎯 خوارزمية المنقذ السريع الذكية: رصد أقرب جراجات VIP
+
+  // 🎯 خوارزمية المنقذ السريع الذكية: رصد أقرب جراجات VIP (فقط بموقع حديث)
   const MAX_RESCUE_RADIUS_KM = 20;
   const rescueGaragesList = useMemo(() => {
-    if (!userLocation.lat || !userLocation.lng) return [];
-    
+    if (!locationReady || !userLocation.lat || !userLocation.lng) return [];
     return garagesWithDistance
-      .filter((g) => 
+      .filter((g) =>
         g.isActive !== false &&
         g.garageType === 'vip' &&
         g.availableSpots > 0 &&
         g.distance <= MAX_RESCUE_RADIUS_KM
       )
       .slice(0, MAX_RESCUE_OPTIONS);
-  }, [garagesWithDistance, userLocation.lat, userLocation.lng]);
+  }, [garagesWithDistance, userLocation.lat, userLocation.lng, locationReady]);
+
   const currentRescueGarage = rescueGaragesList[rescueIndex] || null;
+
   useEffect(() => {
     setRescueIndex(0);
   }, [rescueGaragesList.length]);
+
   const handleNextRescue = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     if (rescueGaragesList.length <= 1) return;
@@ -493,6 +589,7 @@ export default function GarageListScreen() {
     setRescueIndex(nextIndex);
     toast.success(`ركنة بديلة ${nextIndex + 1} من ${rescueGaragesList.length}: ${rescueGaragesList[nextIndex]?.name} — اضغط على الجراج للانتقال لشاشة التوجيه 🧭`, { duration: 2200 });
   }, [rescueIndex, rescueGaragesList]);
+
   const filteredGarages = useMemo(() => {
     let filtered = garagesWithDistance.filter((g) => g.garageType === activeTab);
     if (searchQuery.trim()) {
@@ -508,6 +605,7 @@ export default function GarageListScreen() {
     }
     return filtered;
   }, [garagesWithDistance, searchQuery, showNearbyOnly, activeTab]);
+
   const areaGroups = useMemo(() => {
     const groups: Record<string, GarageWithDistance[]> = {};
     filteredGarages.forEach((g) => {
@@ -527,9 +625,11 @@ export default function GarageListScreen() {
         return minA - minB;
       });
   }, [filteredGarages]);
+
   useEffect(() => {
     if (searchQuery.trim() && areaGroups.length > 0) setExpandedArea(areaGroups[0].name);
   }, [searchQuery, areaGroups]);
+
   // 💰 عملية الحجز والتوجيه الذكي (مستقرة مرجعياً 100% لمنع إعادة رسم الكروت)
   const handleGarageClick = useCallback(async (garage: GarageWithDistance) => {
     if (bookingLockRef.current) return;
@@ -540,6 +640,7 @@ export default function GarageListScreen() {
       offers: currOffers,
       cleanUserPhone: userPhoneClean
     } = bookingContextRef.current;
+
     if (garage.garageType === 'directory') {
       const canonicalZone = getCanonicalArea(garage.area, garage.name, garage.location);
       const areaCenter = AREA_CENTERS[canonicalZone];
@@ -552,7 +653,7 @@ export default function GarageListScreen() {
             lat: garage.lat,
             lng: garage.lng,
             accuracy: 999
-          }).then(() => {}).catch(() => {});
+          }).then(() => {}, () => {});
         }
       }
       const url = buildGoogleMapsUrl(garage.lat, garage.lng, garage.name, garage.location || canonicalZone);
@@ -561,6 +662,7 @@ export default function GarageListScreen() {
       toast.success(`رحلة سعيدة! جاري توجيهك إلى ${garage.name} 🧭`, { icon: '🚙' });
       return;
     }
+
     if (!user) {
       toast.error('سجل بياناتك أولاً');
       return;
@@ -583,6 +685,7 @@ export default function GarageListScreen() {
       toast.error('لا توجد أماكن متاحة حالياً');
       return;
     }
+
     const resolvedHourlyPrice = Number(garage.basePrice || garage.pricePerHour || 15) > 0
       ? Number(garage.basePrice || garage.pricePerHour || 15)
       : 15;
@@ -590,6 +693,7 @@ export default function GarageListScreen() {
     const userWallet = user.wallet || 0;
     const todayCount = getDailyDeductionCount();
     const isFreeToday = todayCount >= 2;
+
     if (hasPaidBookingFee) {
       bookingLockRef.current = true;
       setIsBooking(true);
@@ -614,12 +718,14 @@ export default function GarageListScreen() {
       }
       return;
     }
+
     const MIN_REQUIRED_BALANCE = isFreeToday ? 7 : 10;
     if (userWallet < MIN_REQUIRED_BALANCE) {
       setPendingVipGarage(garage);
       setShowInsufficientModal(true);
       return;
     }
+
     bookingLockRef.current = true;
     setIsBooking(true);
     try {
@@ -652,6 +758,7 @@ export default function GarageListScreen() {
       setIsBooking(false);
     }
   }, [getDailyDeductionCount, addIncomingCar, setSelectedGarageId, setScreen, chargeBookingFee]);
+
   const handleConfirmArrival = useCallback(async () => {
     if (!activeDirectoryTrip) return;
     const tripToCalibrate = activeDirectoryTrip;
@@ -684,10 +791,12 @@ export default function GarageListScreen() {
       }, () => {}, { enableHighAccuracy: true, timeout: 6000 });
     }
   }, [activeDirectoryTrip, cleanUserPhone]);
+
   const handleOpenPriceReport = useCallback((g: GarageWithDistance) => {
     setReportingGarage(g);
     setUpdatedPriceInput(g.priceType === 'daily' ? (g.dailyPrice || g.basePrice || g.pricePerHour || 20) : (g.basePrice || g.pricePerHour || 20));
   }, []);
+
   const handleSubmitPriceUpdate = async () => {
     const finalPrice = updatedPriceInput === '' ? (reportingGarage?.basePrice || reportingGarage?.pricePerHour || 20) : updatedPriceInput;
     if (!reportingGarage || finalPrice <= 0) return;
@@ -710,13 +819,15 @@ export default function GarageListScreen() {
       setIsSubmittingPrice(false);
     }
   };
+
   return (
     <div className="h-full flex flex-col overflow-hidden relative select-none" style={{ background: BRAND.bg, color: BRAND.navy }}>
-      
+
       {/* الهيدر المدمج */}
       <div className="px-3.5 pt-8 pb-2.5 z-20 shadow-xs relative" style={{ background: BRAND.card, borderBottom: `1.5px solid ${BRAND.border}` }}>
-        <div dir="rtl" className="flex justify-between items-center gap-2 mb-2">
-          
+        <div dir="rtl" className="flex justify-between items-center gap-2 mb-2.5">
+
+          {/* هوية العميل: اللوجو + التحية والاسم + لوحة السيارة */}
           <div className="text-right flex items-center gap-2.5 min-w-0">
             <div className="relative shrink-0">
               <img
@@ -734,26 +845,44 @@ export default function GarageListScreen() {
                 <span style={{ color: BRAND.green }}>24</span>
               </div>
             </div>
-            
-            <div className="flex flex-col min-w-0 justify-center">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm sm:text-base font-black text-slate-900 leading-tight">
-                  أهلاً {currentUser?.name?.split(' ')[0] || 'بك'} 👋
+
+            <div className="flex flex-col min-w-0 justify-center gap-1.5">
+              <div className="flex items-baseline gap-1 min-w-0 leading-none">
+                <span className="text-[11px] font-bold shrink-0" style={{ color: BRAND.slateLight }}>
+                  أهلاً،
                 </span>
-                {currentUser?.carPlate && (
-                  <span className="text-[11px] sm:text-xs font-mono font-black px-2 py-0.5 rounded-lg bg-blue-50 text-[#1656b8] border border-blue-200/90 shadow-2xs shrink-0 flex items-center gap-1">
-                    <span>🚗</span>
-                    <span>{currentUser.carPlate}</span>
-                  </span>
-                )}
+                <span className="text-[15px] font-black truncate" style={{ color: BRAND.navy }}>
+                  {firstName}
+                </span>
               </div>
+
+              {currentUser?.carPlate && (
+                <div
+                  className="inline-flex items-stretch self-start rounded-md overflow-hidden shadow-2xs"
+                  style={{ border: `1.5px solid ${BRAND.blue}` }}
+                  title="لوحة السيارة"
+                >
+                  <span className="flex items-center px-1.5" style={{ background: BRAND.blue }}>
+                    <Car size={11} color="#ffffff" strokeWidth={2.5} />
+                  </span>
+                  <span
+                    className="px-2 py-[3px] text-[11px] font-black font-mono bg-white leading-none flex items-center"
+                    style={{ color: BRAND.blueDark, letterSpacing: '0.5px' }}
+                    dir="rtl"
+                  >
+                    {formatPlateDisplay(currentUser.carPlate)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
+
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* زر الرصيد */}
             <button
               type="button"
               onClick={() => setShowTopUp(true)}
-              className="flex items-center gap-2 px-2.5 py-2 rounded-xl border cursor-pointer active:scale-95 transition-all shadow-xs h-10"
+              className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl border cursor-pointer active:scale-95 transition-all shadow-xs h-11"
               style={{
                 background: `linear-gradient(135deg, ${BRAND.blueDark} 0%, ${BRAND.blueDeep} 100%)`,
                 borderColor: BRAND.green,
@@ -761,10 +890,13 @@ export default function GarageListScreen() {
               }}
               title="شحن المحفظة"
             >
-              <div className="flex flex-col items-end leading-none">
-                <span className="text-[8px] font-bold text-slate-300">رصيدك</span>
-                <span className="font-mono font-black text-[13px] text-yellow-300">
-                  {currentUser?.wallet || 0}<span className="text-[8px] text-white font-sans mr-0.5">ج</span>
+              <div className="flex flex-col items-end gap-1">
+                <span className="text-[9px] font-bold leading-none" style={{ color: '#cbd5e1' }}>
+                  رصيدك
+                </span>
+                <span className="font-mono font-black text-[14px] leading-none text-yellow-300 flex items-baseline gap-0.5">
+                  {currentUser?.wallet || 0}
+                  <span className="text-[9px] text-white font-sans font-bold">ج.م</span>
                 </span>
               </div>
               <div
@@ -774,6 +906,7 @@ export default function GarageListScreen() {
                 <Plus size={13} strokeWidth={3.5} />
               </div>
             </button>
+
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
@@ -783,6 +916,7 @@ export default function GarageListScreen() {
             >
               <QrCode size={20} strokeWidth={2.2} style={{ color: BRAND.blue }} />
             </button>
+
             <button
               type="button"
               onClick={() => setShowSmartMenu(true)}
@@ -797,6 +931,7 @@ export default function GarageListScreen() {
             </button>
           </div>
         </div>
+
         {/* بانر المنقذ السريع */}
         {currentRescueGarage && !activeSession && !myIncomingCar && (
           <div
@@ -876,9 +1011,11 @@ export default function GarageListScreen() {
                   <span>ابدأ المسار</span>
                   <Navigation size={13} className="rotate-45 text-white stroke-[3]" />
                 </span>
-              </div>            </div>
+              </div>
+            </div>
           </div>
         )}
+
         {/* زر الركنة البديلة */}
         {rescueGaragesList.length > 1 && !activeSession && !myIncomingCar && (
           <button
@@ -903,6 +1040,7 @@ export default function GarageListScreen() {
             </div>
           </button>
         )}
+
         {/* إشعارات الجلسة النشطة */}
         {activeSession && (
           <button
@@ -917,6 +1055,7 @@ export default function GarageListScreen() {
             </span>
           </button>
         )}
+
         {!activeSession && myIncomingCar && (
           <button
             type="button"
@@ -930,6 +1069,7 @@ export default function GarageListScreen() {
             </span>
           </button>
         )}
+
         {/* شريط البحث */}
         <div className="flex gap-2 mb-2">
           <div className="relative flex-1">
@@ -990,6 +1130,7 @@ export default function GarageListScreen() {
             {showNearbyOnly ? '🌍 الكل' : '📍 القريب'}
           </button>
         </div>
+
         {/* التبويبات */}
         <div className="flex p-1 rounded-xl bg-slate-100" style={{ direction: 'rtl', border: `1px solid ${BRAND.border}` }}>
           <button
@@ -1004,7 +1145,7 @@ export default function GarageListScreen() {
             <ShieldCheck size={14} className={activeTab === 'vip' ? 'text-lime-300' : 'text-slate-400'} />
             <span>⭐ VIP مؤمن بالدرع ({BOOKING_FEE} ج)</span>
           </button>
-          
+
           <button
             type="button"
             onClick={() => { setActiveTab('directory'); setExpandedArea(null); }}
@@ -1018,9 +1159,16 @@ export default function GarageListScreen() {
           </button>
         </div>
       </div>
+
       {/* قائمة المناطق والساحات */}
       <div className="flex-1 overflow-y-auto px-4 pt-3 pb-8">
-        {areaGroups.length > 0 ? (
+        {!locationReady ? (
+          <LocationGate
+            status={locationStatus}
+            loading={locationLoading}
+            onRetry={handleRetryLocation}
+          />
+        ) : areaGroups.length > 0 ? (
           <div className="space-y-3">
             {areaGroups.map((group) => {
               const isExpanded = expandedArea === group.name;
@@ -1116,6 +1264,7 @@ export default function GarageListScreen() {
           </div>
         )}
       </div>
+
       {/* مودال رصيدك غير كافي */}
       <AnimatePresence>
         {showInsufficientModal && pendingVipGarage && (
@@ -1140,7 +1289,7 @@ export default function GarageListScreen() {
               <p className="text-xs font-bold mb-4 leading-relaxed text-slate-600">
                 محتاج <b style={{ color: BRAND.blue }}>10 ج.م</b> على الأقل عشان تحجز وتفعّل درع الحماية في <b className="text-slate-900">{pendingVipGarage.name}</b>
               </p>
-              
+
               <div className="rounded-2xl p-3 mb-4 text-right bg-slate-50 border" style={{ borderColor: BRAND.border }}>
                 <div className="flex justify-between items-center mb-1.5 pb-1.5 border-b border-slate-200">
                   <span className="font-mono font-black text-red-600 text-sm">{currentUser?.wallet || 0} ج.م</span>
@@ -1159,6 +1308,7 @@ export default function GarageListScreen() {
                   <span className="text-[11px] font-bold text-slate-800">📊 المطلوب شحنه</span>
                 </div>
               </div>
+
               <div className="grid grid-cols-2 gap-2 mb-4">
                 {TOPUP_TIERS.map((tier) => (
                   <button
@@ -1189,6 +1339,7 @@ export default function GarageListScreen() {
                   </button>
                 ))}
               </div>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1214,6 +1365,7 @@ export default function GarageListScreen() {
           </div>
         )}
       </AnimatePresence>
+
       {/* القائمة الذكية */}
       <AnimatePresence>
         {showSmartMenu && (
@@ -1242,6 +1394,7 @@ export default function GarageListScreen() {
                     </div>
                   </div>
                 </button>
+
                 {hasCompletedSession && (
                   <button
                     type="button"
@@ -1261,6 +1414,7 @@ export default function GarageListScreen() {
                     </div>
                   </button>
                 )}
+
                 <button
                   type="button"
                   onClick={() => { setShowSmartMenu(false); setScreen('chat'); }}
@@ -1278,6 +1432,7 @@ export default function GarageListScreen() {
                     </div>
                   </div>
                 </button>
+
                 {myTopUps.length > 0 && (
                   <div className="pt-3 mt-3 border-t" style={{ borderColor: BRAND.border }}>
                     <div className="flex justify-between items-center mb-2.5">
@@ -1306,7 +1461,9 @@ export default function GarageListScreen() {
           </div>
         )}
       </AnimatePresence>
+
       <AnimatePresence>{showTopUp && <TopUpWalletModal onClose={() => setShowTopUp(false)} />}</AnimatePresence>
+
       {/* مودال QR */}
       <AnimatePresence>
         {showQrModal && (
@@ -1370,6 +1527,7 @@ export default function GarageListScreen() {
           </div>
         )}
       </AnimatePresence>
+
       {/* نافذة الإبلاغ عن تعديل السعر */}
       <AnimatePresence>
         {reportingGarage && (
@@ -1452,6 +1610,7 @@ export default function GarageListScreen() {
           </div>
         )}
       </AnimatePresence>
+
       {/* شاشة طريق السلامة */}
       <AnimatePresence>
         {activeDirectoryTrip && (
@@ -1475,7 +1634,7 @@ export default function GarageListScreen() {
               <p className="text-xs font-bold text-slate-300 mb-5 leading-relaxed">
                 جاري توجيهك الآن عبر خرائط جوجل إلى <b className="text-lime-400">{activeDirectoryTrip.name}</b>
               </p>
-              
+
               <div className="border border-slate-700 rounded-2xl p-4 bg-slate-900/90 mb-4 shadow-xl">
                 <span className="text-[11px] font-bold text-slate-400 block mb-1">💰 السعر المتوقع هناك</span>
                 <span className="font-black text-2xl text-lime-400 font-mono block mb-2 leading-none">
@@ -1501,9 +1660,9 @@ export default function GarageListScreen() {
                 type="button"
                 onClick={() => {
                   const url = buildGoogleMapsUrl(
-                    activeDirectoryTrip.lat, 
-                    activeDirectoryTrip.lng, 
-                    activeDirectoryTrip.name, 
+                    activeDirectoryTrip.lat,
+                    activeDirectoryTrip.lng,
+                    activeDirectoryTrip.name,
                     activeDirectoryTrip.location || ''
                   );
                   window.open(url, '_blank', 'noopener,noreferrer');
@@ -1514,7 +1673,7 @@ export default function GarageListScreen() {
                 <Navigation size={14} />
                 <span>إعادة فتح خرائط جوجل 🗺️</span>
               </button>
-              
+
               <button
                 type="button"
                 onClick={handleConfirmArrival}
@@ -1523,7 +1682,7 @@ export default function GarageListScreen() {
               >
                 🏁 وصلت بالسلامة / العودة للرئيسية
               </button>
-              
+
               <button
                 type="button"
                 onClick={() => {
@@ -1541,6 +1700,7 @@ export default function GarageListScreen() {
     </div>
   );
 }
+
 /* ══════════════════════════════════════════════════════════════
    🚗 كارت الساحة مع حماية الأداء التامة
    ══════════════════════════════════════════════════════════════ */
@@ -1556,12 +1716,14 @@ const GarageCard = memo(function GarageCard({
   const isVip = garage.garageType === 'vip';
   const isBusy = hasActiveSession || hasIncomingCar;
   const isFull = !isDirectory && garage.availableSpots === 0;
+
   const btnBg = (() => {
     if (isDirectory) return BRAND.blueDark;
     if (isFull) return BRAND.borderDark;
     if (isBusy) return BRAND.greenDark;
     return BRAND.blue;
   })();
+
   const btnLabel = (() => {
     if (isDirectory) return 'افتح الاتجاهات 🗺️';
     if (isFull) return 'ممتلئ حالياً';
@@ -1569,23 +1731,28 @@ const GarageCard = memo(function GarageCard({
     if (hasIncomingCar) return 'الحجز النشط 📍';
     return `احجز مكانك بـ ${BOOKING_FEE} ج.م 🛡️`;
   })();
+
   const displayPrice = (() => {
     if (garage.priceType === 'daily') return `${garage.dailyPrice || garage.basePrice || garage.pricePerHour || 15}`;
     if (garage.priceType === 'monthly') return `${garage.monthlyPrice || 1500}`;
     return `${garage.basePrice || garage.pricePerHour || 15}`;
   })();
+
   const priceUnit = (() => {
     if (garage.priceType === 'daily') return 'ج.م / يومي';
     if (garage.priceType === 'monthly') return 'ج.م / شهري';
     return 'ج.م / ساعة';
   })();
+
   const handleCardSelect = useCallback(() => {
     if (!disabled && !isFull) onSelect(garage);
   }, [disabled, isFull, onSelect, garage]);
+
   const handlePriceReportClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     onReportPrice(garage);
   }, [onReportPrice, garage]);
+
   return (
     <div
       className="p-3 text-right relative bg-white rounded-2xl transition-all"
@@ -1633,13 +1800,16 @@ const GarageCard = memo(function GarageCard({
           )}
         </div>
       </div>
+
       <div className="flex items-start justify-between gap-2 mb-1" style={{ direction: 'rtl' }}>
         <h4 className="text-[13px] font-black leading-tight text-slate-950 flex-1">{garage.name}</h4>
       </div>
+
       <div className="flex items-center gap-1 justify-end text-[10px] font-bold mb-2 text-slate-500" style={{ direction: 'rtl' }}>
         <span className="truncate max-w-[280px]">{garage.location}</span>
         <MapPin size={11} className="text-slate-400 shrink-0" />
       </div>
+
       <div className="flex items-center justify-between mt-1.5 pt-2 border-t" style={{ borderColor: BRAND.border }}>
         <div className="flex items-center gap-1.5 text-xs font-black text-slate-700">
           <Navigation size={12} className="rotate-45" style={{ color: BRAND.blue }} />
@@ -1668,6 +1838,7 @@ const GarageCard = memo(function GarageCard({
           </div>
         </div>
       </div>
+
       <button
         type="button"
         disabled={isFull || disabled}
@@ -1677,6 +1848,81 @@ const GarageCard = memo(function GarageCard({
       >
         <span>{btnLabel}</span>
       </button>
+    </div>
+  );
+});
+
+/* ══════════════════════════════════════════════════════════════
+   📍 بوابة الموقع: تطلب تفعيل الموقع لعرض الجراجات الأقرب فعلياً
+   ══════════════════════════════════════════════════════════════ */
+const LOCATION_MESSAGES: Record<Exclude<LocationStatus, 'checking' | 'ready'>, { title: string; body: string }> = {
+  denied: {
+    title: 'الموقع مقفول للتطبيق 📍',
+    body: 'محتاجين موقعك عشان نعرض لك الجراجات الأقرب ليك فعلياً.',
+  },
+  unavailable: {
+    title: 'مش قادرين نحدد موقعك',
+    body: 'تأكد إن خدمة الموقع (GPS) شغّالة في الموبايل، وجرب تاني.',
+  },
+  unsupported: {
+    title: 'المتصفح لا يدعم تحديد الموقع',
+    body: 'افتح التطبيق من Chrome أو Safari بإصدار حديث.',
+  },
+};
+
+const LocationGate = memo(function LocationGate({
+  status,
+  loading,
+  onRetry,
+}: {
+  status: LocationStatus;
+  loading: boolean;
+  onRetry: () => void;
+}) {
+  if (status === 'checking' || status === 'ready') {
+    return (
+      <div className="text-center py-16" dir="rtl">
+        <Locate size={36} className="mx-auto mb-3 animate-spin" style={{ color: BRAND.blue }} />
+        <p className="text-sm font-black text-slate-800">بنحدد موقعك لعرض أقرب الجراجات…</p>
+        <p className="text-[11px] font-bold text-slate-500 mt-1">لو ظهر طلب إذن الموقع، اختار «سماح»</p>
+      </div>
+    );
+  }
+
+  const content = LOCATION_MESSAGES[status];
+
+  return (
+    <div
+      className="mx-auto max-w-sm text-center p-5 rounded-3xl bg-white border shadow-sm mt-4"
+      style={{ borderColor: BRAND.border }}
+      dir="rtl"
+    >
+      <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-3 bg-blue-50 border border-blue-200">
+        <MapPin size={28} style={{ color: BRAND.blue }} />
+      </div>
+      <h3 className="text-base font-black text-slate-900 mb-1">{content.title}</h3>
+      <p className="text-xs font-bold text-slate-600 mb-4 leading-relaxed">{content.body}</p>
+
+      {status === 'denied' && (
+        <div className="text-right rounded-2xl p-3 mb-4 bg-slate-50 border text-[11px] font-bold text-slate-700 space-y-1.5" style={{ borderColor: BRAND.border }}>
+          <p>📱 <b>أندرويد (Chrome):</b> اضغط على 🔒 جنب العنوان ← الأذونات ← الموقع ← سماح.</p>
+          <p>🍎 <b>آيفون:</b> الإعدادات ← الخصوصية ← خدمات الموقع ← Safari ← أثناء الاستخدام.</p>
+          <p>بعد التفعيل ارجع للتطبيق واضغط «إعادة المحاولة».</p>
+        </div>
+      )}
+
+      {status !== 'unsupported' && (
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={loading}
+          className="w-full py-3 rounded-xl font-black text-sm text-white border-0 cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2 shadow-md disabled:opacity-60"
+          style={{ background: BRAND.blue }}
+        >
+          <Locate size={16} className={loading ? 'animate-spin' : ''} />
+          <span>{loading ? 'جاري تحديد موقعك…' : 'إعادة المحاولة 📍'}</span>
+        </button>
+      )}
     </div>
   );
 });
