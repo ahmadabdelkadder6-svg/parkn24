@@ -849,8 +849,7 @@ export default function GarageListScreen() {
             <div className="flex flex-col min-w-0 justify-center gap-1.5">
               <div className="flex items-baseline gap-1 min-w-0 leading-none">
                 <span className="text-[11px] font-bold shrink-0" style={{ color: BRAND.slateLight }}>
-                  أهلاً،
-                </span>
+                                 </span>
                 <span className="text-[15px] font-black truncate" style={{ color: BRAND.navy }}>
                   {firstName}
                 </span>
